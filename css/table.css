@@ -194,3 +194,14 @@ body.lowfx .card.glow .cf, body.lowfx .card.glow .cb, body.lowfx .slot.glow { an
 .replaybar b { font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--gold-l); white-space: nowrap; }
 .replaybar input { flex: 1; accent-color: var(--gold); }
 .replaybar .iconbtn { width: 36px; height: 36px; font-size: 15px; }
+
+/* ---- drag & drop feel ---- */
+.card.dragging .cf, .card.dragging .cb { box-shadow: 0 .045em 0 var(--edge1, #d8cfbb), 0 .09em 0 var(--edge2, rgba(110,98,78,.75)), calc(var(--sx) * 2) 2.2em 2.8em -1em rgba(0,0,0,.6); }
+.card.dragging { cursor: grabbing; }
+.card.droptop .cf { box-shadow: 0 0 0 .18em var(--gold), 0 0 1.6em .2em rgba(232,205,140,.55); }
+.slot.droptarget { border-color: var(--gold); background: rgba(232,205,140,.16); box-shadow: 0 0 22px rgba(232,205,140,.35); }
+.grplabel { padding: 3px 8px; font-size: 11px; box-shadow: 0 2px 6px rgba(0,0,0,.35); transition: left .22s cubic-bezier(.2,.8,.2,1), top .22s; }
+.grplabel.bad { color: #ffc2c2; }
+/* status tag (Dropped, Wrong show…) sits centred above the avatar, never on top of it */
+.seat .st { left: 50%; transform: translate(-50%, -4px); white-space: nowrap; z-index: 4; box-shadow: 0 2px 6px rgba(0,0,0,.4); }
+.seat.me .st { top: auto; bottom: -18px; transform: translate(-50%, 0); }

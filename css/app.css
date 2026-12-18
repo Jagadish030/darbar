@@ -283,3 +283,12 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .tvseat b { font-size: 16px; } .tvseat i { font-style: normal; font-size: 12.5px; color: var(--muted); }
 .tvseat.empty { border-style: dashed; opacity: .6; }
 .tvseat .x { position: absolute; top: 6px; right: 6px; }
+
+/* open-pile history */
+.history { display: flex; flex-direction: column; gap: 12px; margin-top: 10px; }
+.hrow { display: flex; flex-direction: column; gap: 6px; }
+.hn { font-size: 12.5px; font-weight: 700; color: var(--gold-l); letter-spacing: .02em; }
+.hc { display: flex; flex-wrap: wrap; gap: 4px; --cw: 38px; }
+.hc .card.mini { --cw: 34px; position: relative; width: var(--cw); height: calc(var(--cw) * 1.4); font-size: calc(var(--cw) / 10); }
+.hc .card.mini.top .cf { box-shadow: 0 0 0 .2em var(--gold); }
+.hsub { margin: 18px 0 0; font-size: 14px; color: var(--muted); font-weight: 700; }

@@ -1,11 +1,43 @@
 /* 13 Card Indian Rummy — Points / Pool / Deals */
 (function (G) {
   const CR = G.CR, M = CR.Melds;
+  const RU = { openPile: (...a) => openPile(...a), showHistory: (...a) => showHistory(...a) };
   const val = (c) => (c.s === 'J' ? 0 : c.r === 1 || c.r >= 10 ? 10 : c.r);
   const jok = (wr) => (c) => c.s === 'J' || c.r === wr;
   const opt = (wr, soft) => ({ isJoker: jok(wr), aceHigh: true, value: val, rummyRule: true, cap: 80, soft });
   const active = (st, s) => !st.out[s] && !st.dropped[s];
   const pens = (o) => (o.mode === 'pool' && +o.pool >= 201 ? [25, 50] : [20, 40]);
+
+  /* jokers that the solver left over (worth 0) go into groups they keep valid */
+  function fitJokers(groups, left, o) {
+    if (!left.length) return groups;
+    if (left.length >= 3) { groups.push(left.slice()); return groups; }
+    const pures = () => groups.filter((g) => M.classify(g, o) === 'pure').length;
+    for (const c of left) {
+      let t = groups.find((g) => { const k = M.classify(g, o); return k && k !== 'pure' && M.classify(g.concat([c]), o); });
+      if (!t && pures() > 1) t = groups.find((g) => M.classify(g, o) === 'pure' && M.classify(g.concat([c]), o));
+      if (!t) return null;
+      t.push(c);
+    }
+    return groups;
+  }
+  /* a legal declaration for exactly these 13 cards, however the player grouped them, or null */
+  function arrange(cards, wr) {
+    const o = opt(wr, false);
+    const r = M.solve(cards, o, 80000);
+    if (r.score !== 0 || r.pure < 1 || r.seqs < 2) return null;
+    const g = fitJokers(r.groups.map((x) => x.slice()), r.rest, o);
+    if (!g) return null;
+    let pure = 0, seqs = 0;
+    for (const x of g) { const k = M.classify(x, o); if (!k) return null; if (k === 'pure') pure++; if (k !== 'set') seqs++; }
+    return pure >= 1 && seqs >= 2 ? g : null;
+  }
+  function checkGroups(groups, wr) {
+    const o = opt(wr);
+    let pure = 0, seqs = 0;
+    for (const g of groups) { const k = M.classify(g, o); if (!k) return false; if (k === 'pure') pure++; if (k !== 'set') seqs++; }
+    return pure >= 1 && seqs >= 2;
+  }
 
   function deal(st) {
     const n = st.n;
@@ -19,6 +51,7 @@
     st.wild = deck.pop();
     st.wildRank = st.wild.s === 'J' ? 1 : st.wild.r;
     st.discard = [deck.pop()];
+    st.dby = {};
     st.stock = deck;
     st.dropped = Array(n).fill(false);
     st.pen = Array(n).fill(null);
@@ -149,6 +182,7 @@
         const c = CR.take(h, a.u);
         if (!c) return 'Card not in hand';
         st.discard.push(c);
+        st.dby[c.u] = seat;
         CR.ev(st, 'play', { seat });
         advance(st);
         return null;
@@ -160,21 +194,17 @@
         const rest = h.filter((c) => c.u !== a.u);
         const groups = (a.groups || []).map((g) => g.map((u) => rest.find((c) => c.u === u)).filter(Boolean));
         const flat = groups.flat();
-        let ok = flat.length === 13 && new Set(flat.map((c) => c.u)).size === 13;
-        let seqs = 0, pure = 0;
-        if (ok)
-          for (const g of groups) {
-            const k = M.classify(g, opt(st.wildRank));
-            if (!k) { ok = false; break; }
-            if (k === 'pure') { pure++; seqs++; } else if (k === 'seq') seqs++;
-          }
-        if (ok && pure >= 1 && seqs >= 2) {
+        let good = flat.length === 13 && new Set(flat.map((c) => c.u)).size === 13 && checkGroups(groups, st.wildRank) ? groups : null;
+        // the cards decide, not how they happen to be grouped on screen
+        if (!good) good = arrange(rest, st.wildRank);
+        if (good) {
           st.finish = h.splice(fi, 1)[0];
           CR.toast(st, st.names[seat] + ' declared!', 'gold');
-          endRound(st, seat, groups);
+          endRound(st, seat, good);
         } else {
           const c = h.splice(fi, 1)[0];
           st.discard.push(c);
+          st.dby[c.u] = seat;
           st.pen[seat] = 80;
           st.dropped[seat] = true;
           CR.toast(st, st.names[seat] + ' made a wrong show (80)', 'bad');
@@ -190,7 +220,7 @@
       return {
         phase: st.phase, turn: st.turn, me: seat, n: st.n, round: st.round, mode: o.mode,
         wild: CR.vis(st.wild), wildRank: st.wildRank,
-        stock: CR.hidAll(st.stock), discard: CR.visAll(st.discard), finish: st.finish ? CR.vis(st.finish) : null,
+        stock: CR.hidAll(st.stock), discard: CR.visAll(st.discard), dby: st.discard.map((c) => (st.dby && st.dby[c.u] != null ? st.dby[c.u] : -1)), finish: st.finish ? CR.vis(st.finish) : null,
         hands: st.hands.map((h, s) => (s === seat || end ? CR.visAll(h) : CR.hidAll(h))),
         picks: st.picks,
         players: st.names.map((_, s) => ({
@@ -231,22 +261,8 @@
       const ranked = evalDiscards(hand);
       if (ranked[0].sc < 6) {
         for (const cand of ranked.slice(0, 4)) {
-          const rest = hand.filter((c) => c !== cand.c);
-          const r = M.solve(rest, opt(v.wildRank, false), 40000);
-          if (r.score === 0 && r.pure >= 1 && r.seqs >= 2) {
-            const groups = r.groups.map((g) => g.slice());
-            const left = r.rest;
-            if (left.length) {
-              if (left.length >= 3) groups.push(left);
-              else {
-                const fit = (g) => M.classify(g.concat(left), opt(v.wildRank)) && (M.classify(g, opt(v.wildRank)) !== 'pure' || r.groups.filter((x) => M.classify(x, opt(v.wildRank)) === 'pure').length > 1);
-                const g = groups.find(fit);
-                if (!g) continue;
-                g.push(...left);
-              }
-            }
-            return { type: 'declare', u: cand.c.u, groups: groups.map((g) => g.map((c) => c.u)) };
-          }
+          const groups = arrange(hand.filter((c) => c !== cand.c), v.wildRank);
+          if (groups) return { type: 'declare', u: cand.c.u, groups: groups.map((g) => g.map((c) => c.u)) };
         }
       }
       let choice = ranked[0].c;
@@ -262,8 +278,8 @@
         const myTurn = v.turn === v.me && (v.phase === 'draw' || v.phase === 'discard');
         piles.push({ id: 'wild', cards: [v.wild], x: 0.36, y: 0.43, kind: 'stack', angle: 90, scale: 0.86, z: 3 });
         piles.push({ id: 'stock', cards: v.stock, x: 0.4, y: 0.43, kind: 'stack', scale: 0.92, z: 4, tap: myTurn && v.phase === 'draw', glow: myTurn && v.phase === 'draw', label: v.stock.length + '' });
-        piles.push({ id: 'discard', cards: v.discard, x: 0.62, y: 0.43, kind: 'stack', scale: 0.92, z: 4, tap: myTurn && v.phase === 'draw', glow: myTurn && v.phase === 'draw', slot: true });
-        if (v.finish || (myTurn && v.phase === 'discard')) piles.push({ id: 'finish', cards: v.finish ? [v.finish] : [], x: 0.5, y: 0.62, kind: 'stack', scale: 0.8, slot: 'Finish', z: 4, tap: myTurn });
+        piles.push(...RU.openPile(v, ctx, { x: 0.645, y: 0.43, tap: myTurn && v.phase === 'draw' }));
+        if (v.finish || (myTurn && v.phase === 'discard')) piles.push({ id: 'finish', cards: v.finish ? [v.finish] : [], x: 0.5, y: 0.62, kind: 'stack', scale: 0.8, slot: 'Finish', z: 4, tap: myTurn, drop: myTurn && v.phase === 'discard' });
         v.hands.forEach((h, s) => {
           if (s === v.me || !h.length) return;
           piles.push(CR.L.oppHand(ctx, s, h, v.phase === 'roundEnd' || v.phase === 'gameOver' ? { scale: 0.5, sp: 0.3, maxW: 0.36 } : null));
@@ -276,7 +292,7 @@
             const cs = g.map((u) => mine.find((c) => c.u === u));
             const k = g.length >= 3 ? M.classify(cs, o) : null;
             const pts = CR.sum(cs, (c) => (o.isJoker(c) ? 0 : val(c)));
-            return { n: g.length, text: k === 'pure' ? 'Pure ✓' : k === 'seq' ? 'Seq ✓' : k === 'set' ? 'Set ✓' : g.length > 1 ? pts + '' : '', cls: k ? 'ok' : 'bad' };
+            return { n: g.length, text: k === 'pure' ? 'Pure ✓' : k === 'seq' ? 'Seq ✓' : k === 'set' ? 'Set ✓' : g.length > 1 ? pts + ' pts' : '', cls: k ? 'ok' : 'bad' };
           });
           piles.push(CR.L.myHand(ctx, v.me, flat, { groups: meta, reorder: true, sp: 0.36 }));
         }
@@ -290,6 +306,7 @@
         return '';
       },
       tapCard(v, u, ctx, pileId) {
+        if (pileId === 'discardOld') { RU.showHistory(v); return null; }
         if (pileId === 'stock' || pileId === 'discard') return game.ui.tapPile(v, pileId, ctx);
         if (pileId === 'hand' + v.me) { toggle(ctx.sel, u); return { redraw: true }; }
         if (pileId === 'finish') return game.ui.tapPile(v, 'finish', ctx);
@@ -299,6 +316,7 @@
         const myTurn = v.turn === v.me;
         if (!myTurn) return null;
         if (v.phase === 'draw' && (id === 'stock' || id === 'discard')) return { action: { type: 'draw', from: id } };
+        if (id === 'discardOld') { RU.showHistory(v); return null; }
         if (v.phase === 'discard' && id === 'discard' && ctx.sel.size === 1) return { action: { type: 'discard', u: [...ctx.sel][0] }, clear: true };
         if (v.phase === 'discard' && id === 'finish' && ctx.sel.size === 1) return declareAct(v, ctx);
         return null;
@@ -311,14 +329,23 @@
         if (ctx.sel.size >= 1 && ctx.local.groups && ctx.local.groups.length) b.push({ label: 'Ungroup', fn: () => { ungroupSel(ctx); } });
         b.push({ label: 'Sort', fn: () => { sortGroups(v, ctx); } });
         b.push({ label: 'Auto', hint: true, fn: () => { autoGroups(v, ctx); } });
+        if (v.discard.length > 1) b.push({ label: 'Discards', fn: () => RU.showHistory(v) });
         if (myTurn && v.phase === 'draw') b.push({ label: 'Drop', danger: true, confirm: 'Drop this deal?', act: { type: 'drop' } });
         if (myTurn && v.phase === 'discard' && ctx.sel.size === 1) {
           b.push({ label: 'Discard', primary: true, act: { type: 'discard', u: [...ctx.sel][0] }, clear: true });
-          b.push({ label: 'Declare', gold: true, confirm: 'Declare with the selected card as your finish card?', make: () => declareAct(v, ctx).action, clear: true });
+          const fin = [...ctx.sel][0];
+          b.push({ label: 'Declare', gold: true, confirm: declareWarn(v, fin), make: () => declareAct(v, ctx, fin).action, clear: true });
         }
         return b;
       },
-      reorder(v, u, toIdx, ctx) { reorderIn(ctx.local, u, toIdx); },
+      reorder(v, u, toIdx, ctx, joinRight) { reorderIn(ctx.local, u, toIdx, joinRight); },
+      /* a hand card dragged onto the table: drop it on the open pile, or on Finish to declare */
+      dropCard(v, u, to, ctx) {
+        if (v.turn !== v.me || v.phase !== 'discard') return null;
+        if (to === 'finish') return { confirm: declareWarn(v, u), label: 'Declare', action: declareAct(v, ctx, u).action };
+        return { action: { type: 'discard', u } };
+      },
+      dropHint(v) { return v.turn === v.me && v.phase === 'discard' ? 'discard' : null; },
     },
   };
 
@@ -352,28 +379,98 @@
     sel.forEach((u) => L.groups.push([u]));
     ctx.sel.clear();
   }
-  function sortGroups(v, ctx) {
-    const hand = v.hands[v.me];
-    ctx.local.groups = null;
-    rummyGroups(ctx.local, hand);
+  /* tidy a hand: jokers (printed and wild) move to the groups they complete, and a stray card that
+     spoils a group is set aside. Looks two moves ahead, so "drop the stray, slot the joker" is found. */
+  function fitWilds(groups, o) {
+    const val1 = (g) => { if (g.length < 3) return 0; const k = M.classify(g, o); return k ? g.length * 10 + (k === 'pure' ? 4 : 0) : 0; };
+    const worth = (gs) => gs.reduce((t, g) => t + val1(g), 0) - gs.filter((g) => g.length).length * 0.1;
+    const moves = (gs) => {
+      const out = [];
+      gs.forEach((g, gi) => g.forEach((c) => {
+        if (o.isJoker(c)) gs.forEach((_, hi) => { if (hi !== gi) out.push([c.u, gi, hi]); });
+        if (g.length > 1) out.push([c.u, gi, -1]); // set aside on its own
+      }));
+      return out;
+    };
+    const apply = (gs, [u, gi, hi]) => {
+      const t = gs.map((x) => x.slice());
+      const ci = t[gi].findIndex((c) => c.u === u);
+      if (ci < 0) return null;
+      const [c] = t[gi].splice(ci, 1);
+      if (hi < 0) t.push([c]); else t[hi].push(c);
+      return t.filter((g) => g.length);
+    };
+    for (let round = 0; round < 8; round++) {
+      const base = worth(groups);
+      let best = null, bestW = base + 0.05;
+      const m1 = moves(groups);
+      for (const m of m1) { const t = apply(groups, m); if (t) { const w = worth(t); if (w > bestW) { bestW = w; best = t; } } }
+      if (!best)
+        for (const m of m1) {
+          const t = apply(groups, m);
+          if (!t) continue;
+          for (const m2 of moves(t)) { const t2 = apply(t, m2); if (t2) { const w = worth(t2); if (w > bestW) { bestW = w; best = t2; } } }
+        }
+      if (!best) break;
+      groups = best;
+    }
+    // loose singles go to the end, together
+    const whole = groups.filter((g) => g.length > 1 || val1(g)), loose = groups.filter((g) => g.length === 1).flat();
+    return loose.length ? whole.concat([CR.sortHand(loose)]) : whole;
+  }
+  /* show a group in playing order: runs low to high, jokers standing in the gaps */
+  function orderGroup(g, o) {
+    const k = M.classify(g, o);
+    if (k === 'set' || !k) return CR.sortHand(g.filter((c) => !o.isJoker(c))).concat(g.filter((c) => o.isJoker(c)));
+    const nat = k === 'pure' ? g.slice() : g.filter((c) => !o.isJoker(c));
+    const jk = k === 'pure' ? [] : g.filter((c) => o.isJoker(c));
+    const hiA = nat.some((c) => c.r === 1) && nat.some((c) => c.r >= 10);
+    const rk = (c) => (hiA && c.r === 1 ? 14 : c.r);
+    nat.sort((a, b) => rk(a) - rk(b));
+    const out = [];
+    nat.forEach((c, i) => {
+      if (i) for (let gap = rk(c) - rk(nat[i - 1]) - 1; gap > 0 && jk.length; gap--) out.push(jk.shift());
+      out.push(c);
+    });
+    return out.concat(jk);
+  }
+  function setGroups(ctx, groups, o) {
+    ctx.local.groups = groups.filter((g) => g.length).map((g) => orderGroup(g, o).map((c) => c.u));
     ctx.sel.clear();
+  }
+  function sortGroups(v, ctx) {
+    const hand = v.hands[v.me], o = opt(v.wildRank);
+    const by = {};
+    CR.sortHand(hand).forEach((c) => (by[c.s] = by[c.s] || []).push(c));
+    const groups = ['S', 'H', 'C', 'D', 'J'].filter((s) => by[s]).map((s) => by[s]);
+    setGroups(ctx, fitWilds(groups, o), o);
   }
   function autoGroups(v, ctx) {
-    const hand = v.hands[v.me];
-    const r = M.solve(hand, opt(v.wildRank, false), 30000);
-    ctx.local.groups = r.groups.map((g) => g.map((c) => c.u));
-    const rest = CR.sortHand(r.rest);
-    const bySuit = {};
-    rest.forEach((c) => (bySuit[c.s] = bySuit[c.s] || []).push(c.u));
-    for (const s of ['S', 'H', 'C', 'D', 'J']) if (bySuit[s]) ctx.local.groups.push(bySuit[s]);
-    ctx.sel.clear();
+    const hand = v.hands[v.me], o = opt(v.wildRank);
+    const r = M.solve(hand, opt(v.wildRank, false), 40000);
+    const groups = r.groups.map((g) => g.slice());
+    const by = {};
+    CR.sortHand(r.rest).forEach((c) => (by[c.s] = by[c.s] || []).push(c));
+    for (const s of ['S', 'H', 'C', 'D', 'J']) if (by[s]) groups.push(by[s]);
+    setGroups(ctx, fitWilds(groups, o), o);
   }
-  function declareAct(v, ctx) {
-    const fin = [...ctx.sel][0];
+  let warnKey = '', warnText = '';
+  function declareWarn(v, fin) {
+    const hand = v.hands[v.me];
+    const key = hand.map((c) => c.u).join(',') + '|' + fin;
+    if (key !== warnKey) {
+      warnKey = key;
+      const ok = arrange(hand.filter((c) => c.u !== fin), v.wildRank);
+      warnText = ok ? 'Your hand is complete. Declare and finish with the selected card?' : 'These 13 cards are not a complete hand yet. A wrong show costs 80 points. Declare anyway?';
+    }
+    return warnText;
+  }
+  function declareAct(v, ctx, fin) {
+    if (fin == null) fin = [...ctx.sel][0];
     const groups = (ctx.local.groups || []).map((g) => g.filter((u) => u !== fin)).filter((g) => g.length);
     return { action: { type: 'declare', u: fin, groups }, clear: true };
   }
-  function reorderIn(L, u, toIdx) {
+  function reorderIn(L, u, toIdx, joinRight) {
     if (!L.groups) return;
     const flat = [];
     L.groups.forEach((g, gi) => g.forEach((x) => flat.push({ u: x, g: gi })));
@@ -381,13 +478,35 @@
     if (from < 0) return;
     const [item] = flat.splice(from, 1);
     toIdx = Math.max(0, Math.min(flat.length, toIdx));
-    const nb = flat[toIdx - 1] || flat[toIdx];
+    const nb = joinRight ? flat[toIdx] || flat[toIdx - 1] : flat[toIdx - 1] || flat[toIdx];
     item.g = nb ? nb.g : 0;
     flat.splice(toIdx, 0, item);
     const ng = [];
     flat.forEach((x) => { (ng[x.g] = ng[x.g] || []).push(x.u); });
     L.groups = ng.filter(Boolean);
   }
-  CR.RummyUI = { rummyGroups, groupSel, ungroupSel, reorderIn, toggle };
+  /* the open pile: the last few throws fanned so you can read them, older ones squared up beneath */
+  function openPile(v, ctx, o) {
+    const D = v.discard, k = Math.min(4, D.length);
+    const sp = 0.27, sc = 0.92, step = ctx.cwN * sc * sp;
+    const cx = o.x - ((k - 1) * step) / 2;
+    const out = [];
+    if (D.length > k) out.push({ id: 'discardOld', cards: D.slice(0, D.length - k), x: o.x - (k - 1) * step, y: o.y, kind: 'stack', scale: sc, z: 3 });
+    out.push({ id: 'discard', cards: D.slice(D.length - k), x: cx, y: o.y, kind: 'fanH', sp, maxW: 0.4, scale: sc, z: 4, tap: o.tap, glow: o.tap ? 'top' : false, slot: true, drop: true });
+    return out;
+  }
+  function showHistory(v) {
+    const by = {};
+    v.discard.forEach((c, i) => { const s = v.dby ? v.dby[i] : -1; (by[s] = by[s] || []).push(c); });
+    const names = (CR.App && CR.App.gs && CR.App.gs.meta && CR.App.gs.meta.names) || [];
+    const nm = (s) => (s < 0 ? 'Opening card' : (names[s] && names[s].name) || 'Player ' + (s + 1));
+    const order = Object.keys(by).map(Number).sort((a, b) => a - b);
+    const top = v.discard[v.discard.length - 1];
+    const rows = order.map((s) => `<div class="hrow"><div class="hn">${nm(s)}${s === v.me ? ' (you)' : ''}</div><div class="hc">${by[s].map((c) => CR.miniCard(c.r + c.s).replace('class="card mini"', 'class="card mini' + (c === top ? ' top' : '') + '"')).join('')}</div></div>`).join('');
+    const picks = (v.picks || []).map((p, s) => (p && p.length ? `<div class="hrow"><div class="hn">${nm(s)} picked up</div><div class="hc">${p.map((c) => CR.miniCard(c.r + c.s)).join('')}</div></div>` : '')).join('');
+    CR.App.sheet(`<h2>Open pile</h2><p class="lead">Every card thrown this deal, oldest first. The card with the gold edge is on top.</p><div class="history">${rows}</div>${picks ? '<h3 class="hsub">Taken from the pile</h3><div class="history">' + picks + '</div>' : ''}`);
+  }
+  CR.RummyUI = { rummyGroups, groupSel, ungroupSel, reorderIn, toggle, openPile, showHistory };
+  game._test = { arrange, sortGroups, autoGroups, fitWilds, orderGroup };
   CR.register(game);
 })(typeof window !== 'undefined' ? window : globalThis);

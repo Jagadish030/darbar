@@ -21,6 +21,7 @@
     const seed = String(id).split('').reduce((t, ch) => t + ch.charCodeAt(0), 0);
     return out.slice(0, 9).reverse().map((ci, i) => `<i class="chip" style="--cc:${CHIPC[ci]};top:${-i * 3.2}px;left:${(((seed + i * 7) % 5) - 2) * 0.6}px"></i>`).join('');
   }
+  const n0 = (p) => p.cards.length;
   class TableView {
     constructor(stage, h) {
       this.stage = stage; this.h = h;
@@ -93,7 +94,7 @@
         const groups = p.groups || [{ n }];
         const G = groups.length;
         const maxW = (p.maxW || 0.9) * W;
-        let gx = G > 1 ? cwS * 0.24 : 0;
+        let gx = G > 1 ? cwS * 0.36 : 0;
         let g = n > 1 ? Math.min((p.sp || 0.3) * cwS, (maxW - cwS - (G - 1) * gx) / (n - 1)) : 0;
         if (g < cwS * 0.16 && G > 1) { gx = cwS * 0.1; g = Math.min((p.sp || 0.3) * cwS, (maxW - cwS - (G - 1) * gx) / (n - 1)); }
         g = Math.max(g, cwS * 0.08);
@@ -139,7 +140,7 @@
       this.layout = layout;
       const W = this.W, H = this.H;
       const cw = layout.cwN ? W * layout.cwN : CR.cardW(W, H);
-      const cwChanged = Math.abs((this.cw || 0) - cw) > 0.5;
+      const cwChanged = !!this.cw && Math.abs(this.cw - cw) > 0.5;
       this.cw = cw; this.ch = cw * 1.4;
       this.el.style.setProperty('--cw', cw + 'px');
       const instant = opt.instant || cwChanged || this.speed > 50;
@@ -151,8 +152,10 @@
       const slotSeen = new Set(), labSeen = new Set();
       let grpI = 0;
       const hint = layout.hint;
+      const base = (opt.delay || 0) * (instant ? 0 : 1);
       layout.piles.forEach((p, pi) => {
         const pl = this.place(p);
+        p._grpStart = grpI;
         const s = p.scale || 1, cwS = cw * s, chS = cwS * 1.4;
         // rect for hit-testing
         let r = { x0: p.x * W - cwS / 2, y0: p.y * H - chS / 2, x1: p.x * W + cwS / 2, y1: p.y * H + chS / 2 };
@@ -203,17 +206,20 @@
           if (p.dim) cls.push('pdim');
           if (p.compact) cls.push('compact');
           if (markSet && markSet.has(c.u)) cls.push('mark');
-          if (p.glow === true && (p.kind !== 'stack' || q.i === p.cards.length - 1)) cls.push('glow');
+          if ((p.glow === true && (p.kind !== 'stack' || q.i === p.cards.length - 1)) || (p.glow === 'top' && q.i === p.cards.length - 1)) cls.push('glow');
           if (p.glow === 'ok' || p.glow === 'bad') cls.push('glow-' + p.glow);
           if (hint && hint.pile === p.id && (hint.idx == null ? q.i === p.cards.length - 1 : q.i >= hint.idx)) cls.push('hint');
           if (rec.el.classList.contains('dragging')) cls.push('dragging');
           if (rec.el.classList.contains('fly')) cls.push('fly');
           if (rec.el.classList.contains('coach')) cls.push('coach');
+          if (rec.el.classList.contains('droptop')) cls.push('droptop');
           const cn = cls.join(' ');
           if (rec.el.className !== cn) rec.el.className = cn;
           const target = { x: q.x, y: q.y, r: q.r, s: q.s, z: q.z };
           const changed = !rec.pos || Math.abs(rec.pos.x - target.x) > 0.6 || Math.abs(rec.pos.y - target.y) > 0.6 || Math.abs(rec.pos.r - target.r) > 0.6 || Math.abs(rec.pos.s - target.s) > 0.01;
-          if (isNew || changed || rec.up !== up) moving.push({ rec, target, up, isNew, order: q.i * 64 + pi, changed: isNew || changed });
+          // a fresh deck is simply there; only dealt cards fly. Hands are dealt before the open card / joker.
+          const deck = isNew && (p.kind === 'stack' || p.kind === 'stackDeals') && n0(p) > 6;
+          if (isNew || changed || rec.up !== up) moving.push({ rec, target, up, isNew, deck, order: (p.kind === 'stack' ? 1e5 : 0) + q.i * 64 + pi, changed: isNew || changed });
           else if (rec.pos.z !== target.z && !rec.anim) { rec.el.style.zIndex = target.z; rec.pos.z = target.z; }
         });
         if (p._grp) {
@@ -232,13 +238,21 @@
       for (const [id, el] of this.plabels) if (!labSeen.has(id)) { el.remove(); this.plabels.delete(id); }
 
       // animate
-      const n = moving.filter((m) => m.changed).length;
+      const n = moving.filter((m) => m.changed && !m.deck).length;
       moving.sort((a, b) => a.order - b.order);
-      const step = instant ? 0 : n <= 2 ? 0 : n <= 6 ? 45 : Math.min(55, 1500 / n);
+      const step = instant ? 0 : n <= 2 ? 0 : n <= 6 ? 45 : Math.min(60, 1600 / n);
       let k = 0;
       for (const m of moving) {
         const { rec, target } = m;
-        const delay = m.changed ? k++ * step : 0;
+        if (m.deck) {
+          rec.pos = target;
+          rec.el.style.transform = this.T(target);
+          rec.el.style.zIndex = target.z;
+          if (rec.up !== m.up) { rec.ci.classList.toggle('up', m.up); rec.up = m.up; }
+          if (!instant) rec.el.animate([{ opacity: 0, transform: this.T(Object.assign({}, target, { y: target.y - 6, s: target.s * 0.96 })) }, { opacity: 1, transform: this.T(target) }], { duration: 260, delay: Math.max(0, base - 300), easing: 'ease-out', fill: 'backwards' });
+          continue;
+        }
+        const delay = m.changed ? base + k++ * step : 0;
         if (rec.up !== m.up) {
           rec.ci.style.transitionDelay = instant ? '0ms' : delay + 90 / this.speed + 'ms';
           rec.ci.style.transitionDuration = instant ? '0ms' : '';
@@ -342,9 +356,25 @@
       this.grp.forEach((g) => (g.textContent = ''));
       this.layout = null;
     }
+    /* sweep every card on the table into the dealer's hands, ready for the next deal */
+    collect(posN) {
+      const p = this.pt(posN.x, posN.y);
+      let i = 0;
+      for (const [, rec] of this.cards) {
+        const el = rec.el;
+        if (rec.anim) { rec.anim.cancel(); rec.anim = null; }
+        if (!rec.pos) { el.remove(); continue; }
+        const to = { x: p.x + (hash(rec.u) - 0.5) * 6, y: p.y - (i % 12) * 0.4, r: (hash(rec.u + 5) - 0.5) * 8, s: rec.pos.s * 0.9 };
+        el.style.zIndex = 3000 + i;
+        el.animate([{ transform: this.T(rec.pos), opacity: 1 }, { transform: this.T(to), opacity: 1, offset: 0.8 }, { transform: this.T(to), opacity: 0 }], { duration: 420 + Math.min(i, 40) * 4, easing: 'cubic-bezier(.45,0,.25,1)', fill: 'forwards' }).onfinish = () => el.remove();
+        i++;
+      }
+      this.cards.clear();
+      return i ? 460 : 0;
+    }
     shake(u) { const r = this.cards.get(u); if (!r) return; r.el.classList.remove('shake'); void r.el.offsetWidth; r.el.classList.add('shake'); setTimeout(() => r.el.classList.remove('shake'), 400); }
 
-    /* -------- pointer: tap, reorder drag, drag & drop -------- */
+    /* -------- pointer: tap, reorder with a live gap, drag & drop, throw onto the table -------- */
     bindPointer() {
       const L = this.cardsL;
       L.addEventListener('pointerdown', (e) => {
@@ -353,45 +383,53 @@
         const rec = this.byEl.get(el);
         if (!rec || !this.cards.has(rec.u)) return;
         const box = this.el.getBoundingClientRect();
-        this.ptr = { id: e.pointerId, x0: e.clientX, y0: e.clientY, rec, box, drag: null, t0: Date.now() };
+        this.ptr = { id: e.pointerId, x0: e.clientX, y0: e.clientY, lx: e.clientX, lt: performance.now(), vx: 0, rec, box, drag: null, t0: Date.now() };
         e.preventDefault();
       });
       window.addEventListener('pointermove', (e) => {
         const P = this.ptr;
         if (!P || e.pointerId !== P.id) return;
         const dx = e.clientX - P.x0, dy = e.clientY - P.y0;
-        if (!P.drag && Math.hypot(dx, dy) > 9) {
+        const now = performance.now();
+        P.vx = P.vx * 0.6 + ((e.clientX - P.lx) / Math.max(8, now - P.lt)) * 0.4;
+        P.lx = e.clientX; P.lt = now;
+        if (!P.drag && Math.hypot(dx, dy) > 8) {
           const pd = P.rec.pdef;
-          if (pd && pd.reorder) P.drag = { mode: 'reorder', recs: [P.rec] };
+          if (pd && pd.reorder) P.drag = this.startReorder(P.rec, pd);
           else if (pd && pd.drag && this.h.dragStart) {
             const info = this.h.dragStart(pd.id, P.rec.u);
             if (info) P.drag = { mode: 'move', info, recs: info.uids.map((u) => this.cards.get(u)).filter(Boolean) };
           }
           if (!P.drag) { P.cancel = true; return; }
-          P.drag.recs.forEach((r) => { if (r.anim) { r.anim.cancel(); r.anim = null; } r.el.classList.add('dragging'); r.start = Object.assign({}, r.pos); });
+          P.drag.recs.forEach((r) => { if (r.anim) { r.anim.cancel(); r.anim = null; } r.el.classList.remove('fly'); r.el.classList.add('dragging'); r.start = Object.assign({}, r.pos); });
+          CR.haptic && CR.haptic(6);
         }
-        if (P.drag) {
-          P.drag.recs.forEach((r, i) => { r.el.style.zIndex = 9000 + i; r.el.style.transform = this.T({ x: r.start.x + dx, y: r.start.y + dy, r: r.start.r * 0.4, s: r.start.s * 1.05 }); });
-          if (P.drag.mode === 'move') {
-            const to = this.pileAt(e.clientX - P.box.left, e.clientY - P.box.top, P.rec.pile);
-            for (const [id, el] of this.slots) el.classList.toggle('droptarget', id === to);
-          }
-        }
+        if (!P.drag) return;
+        const tilt = clamp(P.vx * 9, -14, 14);
+        P.drag.recs.forEach((r, i) => {
+          r.cur = { x: r.start.x + dx, y: r.start.y + dy, r: r.start.r * 0.3 + tilt, s: r.start.s * 1.08, z: 9000 + i };
+          r.el.style.zIndex = 9000 + i;
+          r.el.style.transform = this.T(r.cur);
+        });
+        const lx = e.clientX - P.box.left, ly = e.clientY - P.box.top;
+        if (P.drag.mode === 'move') {
+          const to = this.pileAt(lx, ly, P.rec.pile);
+          for (const [id, el] of this.slots) el.classList.toggle('droptarget', id === to);
+        } else this.moveReorder(P, lx, ly);
       });
       const up = (e) => {
         const P = this.ptr;
         if (!P || e.pointerId !== P.id) return;
         this.ptr = null;
         if (P.drag) {
-          P.drag.recs.forEach((r) => r.el.classList.remove('dragging'));
+          // cards land from where the finger let go, never snap back from their old spot
+          P.drag.recs.forEach((r) => { r.el.classList.remove('dragging'); if (r.cur) r.pos = r.cur; });
           for (const [, el] of this.slots) el.classList.remove('droptarget');
+          this.markDrop(null);
           const lx = e.clientX - P.box.left, ly = e.clientY - P.box.top;
           let handled = false;
-          if (P.drag.mode === 'reorder') {
-            const others = [...this.cards.values()].filter((r) => r.pile === P.rec.pile && r !== P.rec).sort((a, b) => a.pos.x - b.pos.x);
-            const idx = others.filter((r) => r.pos.x < lx).length;
-            handled = this.h.reorder(P.rec.u, idx);
-          } else {
+          if (P.drag.mode === 'reorder') handled = this.endReorder(P, lx, ly);
+          else {
             const to = this.pileAt(lx, ly, P.rec.pile);
             if (to) handled = this.h.drop(P.rec.pile, P.drag.info.idx, to);
           }
@@ -402,12 +440,127 @@
         if (Date.now() - P.t0 < 700) this.h.tapCard(P.rec.u, P.rec.pile);
       };
       window.addEventListener('pointerup', up);
-      window.addEventListener('pointercancel', (e) => { if (this.ptr && this.ptr.id === e.pointerId) { const P = this.ptr; this.ptr = null; if (P.drag && this.layout) { P.drag.recs.forEach((r) => r.el.classList.remove('dragging')); this.render(this.layout, { sel: this.lastSel }); } } });
+      window.addEventListener('pointercancel', (e) => {
+        if (!this.ptr || this.ptr.id !== e.pointerId) return;
+        const P = this.ptr; this.ptr = null;
+        if (P.drag && this.layout) {
+          P.drag.recs.forEach((r) => { r.el.classList.remove('dragging'); if (r.cur) r.pos = r.cur; });
+          if (P.drag.others) { P.drag.others.forEach((r) => (r.el.style.transition = '')); this.settleWave(P.drag); }
+          this.markDrop(null);
+          this.render(this.layout, { sel: this.lastSel });
+        }
+      });
     }
-    pileAt(x, y, exclude) {
+    /* hand reordering: the other cards slide apart to show exactly where the card will go */
+    startReorder(rec, pd) {
+      const gOf = {}, counts = [];
+      let i = 0;
+      (pd.groups || [{ n: pd.cards.length }]).forEach((g, gi) => { counts.push(g.n); for (let k = 0; k < g.n && i < pd.cards.length; k++, i++) gOf[pd.cards[i].u] = gi; });
+      const others = pd.cards.filter((c) => c.u !== rec.u).map((c) => this.cards.get(c.u)).filter(Boolean);
+      // where the others would sit with the dragged card lifted out: a steady reference for "between which cards am I?"
+      const gi = gOf[rec.u];
+      const groups = pd.groups ? pd.groups.map((g, k) => Object.assign({}, g, { n: g.n - (k === gi ? 1 : 0) })).filter((g) => g.n > 0) : null;
+      const ref = this.place(Object.assign({}, pd, { cards: pd.cards.filter((c) => c.u !== rec.u), groups }));
+      const refX = {};
+      ref.forEach((q) => (refX[q.c.u] = q.x));
+      const r = this.pileRects.get(pd.id);
+      return { mode: 'reorder', recs: [rec], pd, gOf, others, refX, top: r ? r.r.y0 : this.H * 0.75, key: null };
+    }
+    moveReorder(P, lx, ly) {
+      const D = P.drag;
+      const overTable = ly < D.top - this.ch * 0.3;
+      if (overTable) {
+        // lifted off the hand: close the gap and show where it will land
+        if (D.key !== 'table') { D.key = 'table'; this.previewPile(D, D.pd.cards.filter((c) => c.u !== P.rec.u), null); D.slot = null; }
+        this.liftWave(D, null);
+        const to = this.pileAt(lx, ly, D.pd.id, true) || (this.h.dropHint && this.h.dropHint(P.rec.u));
+        this.markDrop(to);
+        D.over = to || 'table';
+        return;
+      }
+      this.markDrop(null);
+      D.over = null;
+      const list = D.others.slice().sort((a, b) => D.refX[a.u] - D.refX[b.u]);
+      let idx = list.filter((r) => D.refX[r.u] < lx).length;
+      const left = list[idx - 1], right = list[idx];
+      let joinRight = false;
+      if (left && right && D.gOf[left.u] !== D.gOf[right.u]) joinRight = lx - D.refX[left.u] > D.refX[right.u] - lx;
+      const key = idx + ':' + joinRight;
+      if (key !== D.key) {
+        D.key = key; D.idx = idx; D.joinRight = joinRight;
+        const pv = this.h.reorderPreview && this.h.reorderPreview(P.rec.u, idx, joinRight, D.pd.id);
+        if (pv) this.previewPile(D, pv.cards, pv, P.rec.u);
+      }
+      this.liftWave(D, lx);
+    }
+    /* the hand breathes under your finger: cards near the landing spot rise, its two neighbours rise most */
+    liftWave(D, lx) {
+      const ch = this.ch * (D.pd.scale || 1);
+      const at = D.slot ? D.slot.x : lx;
+      const order = D.others.slice().sort((a, b) => a.pos.x - b.pos.x);
+      const li = at == null ? -2 : order.filter((r) => r.pos.x < at).length; // gap sits between li-1 and li
+      const sig = this.cw * (D.pd.scale || 1) * 0.75;
+      order.forEach((r, i) => {
+        let lift = 0;
+        if (at != null) {
+          const d = Math.abs(r.pos.x - at);
+          lift = ch * 0.13 * Math.exp(-(d * d) / (2 * sig * sig));
+          if (i === li - 1 || i === li) lift = Math.max(lift, ch * 0.2);
+        }
+        const v = lift > 0.5 ? `0 ${(-lift).toFixed(1)}px` : '';
+        if (r.ci.style.translate !== v) {
+          r.ci.style.transition = 'transform .5s cubic-bezier(.3,.7,.2,1), translate .16s cubic-bezier(.2,.8,.2,1)';
+          r.ci.style.translate = v;
+        }
+      });
+    }
+    settleWave(D) { if (D && D.others) D.others.forEach((r) => { r.ci.style.translate = ''; setTimeout(() => (r.ci.style.transition = ''), 200); }); }
+    previewPile(D, cards, pile, dragU) {
+      const p = pile || Object.assign({}, D.pd, { cards, groups: null });
+      const pl = this.place(p);
+      for (const q of pl) {
+        if (q.c.u === dragU) { D.slot = q; continue; }
+        const rec = this.cards.get(q.c.u);
+        if (!rec || rec.el.classList.contains('dragging')) continue;
+        if (rec.anim) { rec.anim.cancel(); rec.anim = null; }
+        rec.el.style.transition = 'transform .2s cubic-bezier(.2,.8,.2,1)';
+        rec.pos = { x: q.x, y: q.y, r: q.r, s: q.s, z: q.z };
+        rec.el.style.transform = this.T(rec.pos);
+        rec.el.style.zIndex = q.z;
+      }
+      // group labels follow the cards, with the new verdicts
+      const start = D.pd._grpStart || 0, old = (D.pd._grp || []).length;
+      const g = p._grp || [];
+      for (let i = 0; i < Math.max(old, g.length); i++) {
+        const el = this.grp[start + i];
+        if (!el) continue;
+        if (!g[i] || !pile) { el.textContent = ''; continue; }
+        el.textContent = g[i].meta.text || '';
+        el.className = 'grplabel ' + (g[i].meta.cls || '');
+        el.style.left = g[i].cx + 'px'; el.style.top = g[i].top - 6 + 'px';
+      }
+    }
+    endReorder(P, lx, ly) {
+      const D = P.drag;
+      D.others.forEach((r) => (r.el.style.transition = ''));
+      this.settleWave(D);
+      if (D.over) {
+        if (this.h.dropCard && this.h.dropCard(P.rec.u, D.over)) return true;
+        return false;
+      }
+      if (D.idx == null) return false;
+      return this.h.reorder(P.rec.u, D.idx, D.joinRight);
+    }
+    markDrop(id) {
+      if (this._dropId === id) return;
+      this._dropId = id;
+      for (const [sid, el] of this.slots) el.classList.toggle('droptarget', sid === id);
+      for (const [, rec] of this.cards) rec.el.classList.toggle('droptop', !!id && rec.pile === id && rec.idx === (rec.pdef ? rec.pdef.cards.length - 1 : -1));
+    }
+    pileAt(x, y, exclude, dropOnly) {
       let best = null, bd = 1e9;
       for (const [id, { r, p }] of this.pileRects) {
-        if (id === exclude || !(p.drag || p.slot)) continue;
+        if (id === exclude || !(dropOnly ? p.drop : p.drag || p.slot)) continue;
         const pad = this.cw * 0.25;
         if (x >= r.x0 - pad && x <= r.x1 + pad && y >= r.y0 - pad && y <= r.y1 + pad) {
           const d = Math.hypot((r.x0 + r.x1) / 2 - x, Math.min(Math.abs(r.y0 - y), Math.abs(r.y1 - y)));

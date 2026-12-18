@@ -12,6 +12,7 @@
     st.hands = [[], []];
     for (let k = 0; k < 10; k++) for (let s = 0; s < 2; s++) st.hands[s].push(deck.pop());
     st.discard = [deck.pop()];
+    st.dby = {};
     st.stock = deck;
     st.turn = 1 - st.dealer;
     st.phase = 'draw';
@@ -102,11 +103,13 @@
           const d = dw(h).score;
           if (d > +st.o.knock) { h.push(c); return 'Your deadwood is ' + d + ' — knock needs ' + st.o.knock + ' or less'; }
           st.discard.push(c);
+          st.dby[c.u] = s;
           CR.toast(st, st.names[s] + (d === 0 ? ' goes GIN!' : ' knocks with ' + d), 'gold');
           endHand(st, s);
           return null;
         }
         st.discard.push(c);
+        st.dby[c.u] = s;
         CR.ev(st, 'play', { seat: s });
         if (st.stock.length <= 2) {
           st.result = { title: 'Hand is a draw', sub: 'Stock ran out', winners: [], head: ['Player', 'Total'], rows: st.names.map((nm, i) => [nm, st.score[i]]) };
@@ -122,7 +125,7 @@
       const end = st.phase === 'roundEnd' || st.phase === 'gameOver';
       return {
         phase: st.phase, me: seat, n: 2, turn: st.turn, knock: +st.o.knock, drawn: st.turn === seat ? st.drawn : null, drawnFrom: st.drawnFrom,
-        stock: CR.hidAll(st.stock), discard: CR.visAll(st.discard),
+        stock: CR.hidAll(st.stock), discard: CR.visAll(st.discard), dby: st.discard.map((c) => (st.dby && st.dby[c.u] != null ? st.dby[c.u] : -1)),
         hands: st.hands.map((h, s) => (s === seat || end ? CR.visAll(h) : CR.hidAll(h))),
         picks: st.picks,
         players: st.names.map((_, s) => ({ score: st.score[s], dealer: s === st.dealer })),
@@ -159,7 +162,7 @@
         const piles = [];
         const myTurn = v.turn === v.me;
         piles.push({ id: 'stock', cards: v.stock, x: 0.4, y: 0.43, kind: 'stack', scale: 0.92, z: 4, tap: myTurn && v.phase === 'draw', glow: myTurn && v.phase === 'draw', label: v.stock.length + '' });
-        piles.push({ id: 'discard', cards: v.discard, x: 0.6, y: 0.43, kind: 'stack', scale: 0.92, z: 4, tap: myTurn, glow: myTurn && v.phase === 'draw', slot: true });
+        piles.push(...RU.openPile(v, ctx, { x: 0.63, y: 0.43, tap: myTurn && v.phase === 'draw' }));
         const opp = 1 - (v.me < 0 ? 0 : v.me);
         if (v.hands[opp]) piles.push(CR.L.oppHand(ctx, opp, v.hands[opp], v.hands[opp][0] && v.hands[opp][0].r != null ? { scale: 0.55, sp: 0.4, angle: 0, maxW: 0.8 } : null));
         if (v.me >= 0) {
@@ -183,6 +186,7 @@
         return 'Select a card to discard · deadwood ' + d;
       },
       tapCard(v, u, ctx, pile) {
+        if (pile === 'discardOld') { RU.showHistory(v); return null; }
         if (pile === 'stock' || (pile === 'discard' && v.phase === 'draw')) return game.ui.tapPile(v, pile, ctx);
         if (pile === 'hand' + v.me) { RU.toggle(ctx.sel, u); return { redraw: true }; }
         if (pile === 'discard') return game.ui.tapPile(v, pile, ctx);
@@ -203,6 +207,7 @@
           ctx.local.groups = r.groups.map((g) => g.map((c) => c.u)).concat(CR.sortHand(r.rest, { rankVal: (x) => x }).map((c) => [c.u]));
           ctx.sel.clear();
         } });
+        if (v.discard.length > 1) b.push({ label: 'Discards', fn: () => RU.showHistory(v) });
         if (v.turn === v.me && v.phase === 'discard' && ctx.sel.size === 1) {
           const u = [...ctx.sel][0];
           const d = dw(v.hands[v.me].filter((c) => c.u !== u)).score;
@@ -211,7 +216,13 @@
         }
         return b;
       },
-      reorder(v, u, toIdx, ctx) { RU.reorderIn(ctx.local, u, toIdx); },
+      reorder(v, u, toIdx, ctx, joinRight) { RU.reorderIn(ctx.local, u, toIdx, joinRight); },
+      dropCard(v, u, to) {
+        if (v.turn !== v.me || v.phase !== 'discard') return null;
+        if (v.drawnFrom === 'discard' && u === v.drawn) return null;
+        return { action: { type: 'discard', u, from: v.drawnFrom } };
+      },
+      dropHint(v) { return v.turn === v.me && v.phase === 'discard' ? 'discard' : null; },
     },
   };
   CR.register(game);

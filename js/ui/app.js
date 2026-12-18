@@ -290,7 +290,7 @@
         case 'chat': if (this.gs) this.gs.onChat(m); else this.chatBuffer = (this.chatBuffer || []).concat([m]); break;
         case 'react': if (this.gs) this.gs.onReact(m); break;
         case 'sys': if (this.gs) this.gs.toast(m.text); else this.toast(m.text); if (this.gs) this.gs.onChat({ sys: true, text: m.text }); break;
-        case 'err': if (this.gs) { this.gs.toast(m.text, 'bad'); CR.sfx('error'); } else this.toast(m.text, 'bad'); break;
+        case 'err': if (this.gs) { this.gs.toast(m.text, 'bad'); CR.sfx('error'); this.gs.draw(); } else this.toast(m.text, 'bad'); break;
         case 'kick': this.home('The host removed you from the room'); break;
         case 'rehello': if (this.client) this.client.hello(); break;
       }
@@ -453,7 +453,27 @@
       this.table = new CR.TableView(this.stage, {
         tapCard: (u, pile) => this.tapCard(u, pile),
         tapPile: (pile) => this.tapPile(pile),
-        reorder: (u, idx) => { if (this.game.ui.reorder) { this.game.ui.reorder(this.view, u, idx, this.ctx()); this.draw(); return true; } return false; },
+        reorder: (u, idx, joinRight) => { if (this.game.ui.reorder) { this.game.ui.reorder(this.view, u, idx, this.ctx(), joinRight); CR.sfx('flick'); this.draw(); return true; } return false; },
+        // what the hand would look like with the card dropped here (groups and their verdicts included)
+        reorderPreview: (u, idx, joinRight, pileId) => {
+          const g = this.game;
+          if (!g.ui.reorder) return null;
+          try {
+            const c = Object.assign(this.ctx(), { local: JSON.parse(JSON.stringify(this.local)), sel: new Set(this.sel) });
+            g.ui.reorder(this.view, u, idx, c, joinRight);
+            let lay = g.ui.layout(this.view, c);
+            if (this.handMode) lay = this.handLayout(lay, this.view);
+            return lay.piles.find((p) => p.id === pileId) || null;
+          } catch (e) { return null; }
+        },
+        dropHint: (u) => (this.game.ui.dropHint ? this.game.ui.dropHint(this.view, u) : null),
+        dropCard: (u, to) => {
+          const r = this.game.ui.dropCard ? this.game.ui.dropCard(this.view, u, to, this.ctx()) : null;
+          if (!r || !r.action) { CR.sfx('error'); return false; }
+          if (r.confirm) { this.app.confirm(r.confirm, () => { this.sel.clear(); CR.haptic(10); this.act(r.action); }, r.label); return false; }
+          this.sel.clear(); CR.haptic(10); this.act(r.action);
+          return true;
+        },
         dragStart: (pile, u) => (this.game.ui.dragStart ? this.game.ui.dragStart(this.view, pile, u) : null),
         drop: (from, idx, to) => { const a = this.game.ui.drop ? this.game.ui.drop(this.view, from, idx, to) : null; if (a) { this.act(a); return true; } CR.sfx('error'); return false; },
         resized: () => this.draw(true),
@@ -500,7 +520,14 @@
         if (prev.phase === 'roundEnd' || prev.phase === 'gameOver') { this.sel.clear(); this.local = {}; }
       }
       if (m.meta.remain > 0) { this.deadline = Date.now() + m.meta.remain; this.total = m.meta.total; } else this.deadline = 0;
-      this.draw();
+      // a new deal: sweep last hand's cards to the dealer, riffle, then deal
+      let dealDelay = 0;
+      this._collectMs = 0;
+      if ((m.ev || []).some((e) => e.t === 'deal')) {
+        this._collectMs = this.table.collect(this.spawnPt || { x: 0.5, y: 0.45 });
+        dealDelay = this._collectMs + (!this.game.solo && !this.handMode && !document.body.classList.contains('lowfx') ? 560 : 120);
+      }
+      this.draw(false, dealDelay);
       this.events(m.ev || [], prev, pmeta);
       this.renderResult();
     }
@@ -514,7 +541,7 @@
         tb.insertBefore(c, tb.querySelector('[data-react]'));
       }
     }
-    draw(instant) {
+    draw(instant, delay) {
       if (!this.view) return;
       this.table.size();
       const v = this.view, g = this.game, ctx = this.ctx();
@@ -545,7 +572,7 @@
       layout.piles.forEach((p) => { if (p.selectable || p.reorder) p.cards.forEach((c) => selectable.add(c.u)); });
       [...this.sel].forEach((u) => { if (!selectable.has(u)) this.sel.delete(u); });
       this.table.lastSel = this.sel;
-      this.table.render(layout, { sel: this.sel, instant });
+      this.table.render(layout, { sel: this.sel, instant, delay });
       this.renderSeats();
       this.renderTurnStrip();
       this.hud.innerHTML = (v.hud || []).map(([k, val]) => `<div class="hudchip"><i>${esc(k)}</i><b class="${/[♥♦]/.test(String(val)) ? 'red' : ''}">${esc(val)}</b></div>`).join('');
@@ -753,7 +780,12 @@
       for (const e of ev) {
         switch (e.t) {
           case 'toast': this.toast(e.text, e.kind); break;
-          case 'deal': if (!dealt) { CR.sfx('shuffle'); setTimeout(() => CR.sfx('deal', 10), 260); dealt = true; if (!this.game.solo && !this.handMode) this.table.riffle(this.spawnPt || { x: 0.5, y: 0.45 }); } break;
+          case 'deal': if (!dealt) {
+            dealt = true;
+            const w = this._collectMs || 0;
+            setTimeout(() => { CR.sfx('shuffle'); if (!this.game.solo && !this.handMode) this.table.riffle(this.spawnPt || { x: 0.5, y: 0.45 }); }, w);
+            setTimeout(() => CR.sfx('deal', 10), w + 520);
+          } break;
           case 'shuffle': CR.sfx('shuffle'); break;
           case 'draw': CR.sfx('flick'); break;
           case 'play': CR.sfx('place'); break;
