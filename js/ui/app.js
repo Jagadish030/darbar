@@ -116,7 +116,7 @@
         <div class="sec"><h3>Choose a game</h3><span>${CR.gameList.length} tables</span></div>
         <div class="games">${tiles}</div>
         ${this.familyHTML()}
-        ${played ? `<div class="sec" style="margin-top:28px"><h3>Your record</h3><span>on this device</span></div><div class="stats"><div class="stat"><b>${played}</b><i>Played</i></div><div class="stat"><b>${won}</b><i>Won</i></div><div class="stat"><b>${fav ? esc(CR.games[fav] ? CR.games[fav].name : fav) : '—'}</b><i>Favourite</i></div></div>` : ''}
+        ${played ? `<div class="sec" style="margin-top:28px"><h3>Your record</h3><span>on this device</span></div><div class="stats"><div class="stat"><b>${played}</b><i>Played</i></div><div class="stat"><b>${won}</b><i>Won</i></div><div class="stat"><b>${fav ? esc(CR.games[fav] ? CR.games[fav].name : fav) : '—'}</b><i>Favourite</i></div></div><div class="famfoot"><button class="linkbtn" data-record-reset>Clear record</button></div>` : ''}
         <div class="foot">DARBAR · made for family nights</div>
       </div></div>`);
       el.querySelectorAll('.tile').forEach((b) => (b.onclick = () => this.setupSheet(b.dataset.g)));
@@ -124,6 +124,8 @@
       el.querySelector('[data-tv]').onclick = () => this.tvPicker();
       const fr = el.querySelector('[data-family-reset]');
       if (fr) fr.onclick = () => this.confirm('Clear the family scoreboard on this device?', () => { CR.store.family = { players: {}, nights: [] }; CR.save(); this.home(); }, 'Clear');
+      const rr = el.querySelector('[data-record-reset]');
+      if (rr) rr.onclick = () => this.confirm('Clear your record (games played, won and your favourite) on this device?', () => { CR.store.stats = {}; CR.store.history = []; CR.save(); this.home('Record cleared'); }, 'Clear');
       el.querySelector('[data-settings]').onclick = () => this.settingsSheet();
       el.querySelector('[data-profile]').onclick = () => this.profileSheet(() => this.home());
       this.show(el);
@@ -584,7 +586,9 @@
         if (who) st = (who.name || 'Player') + (this.meta.turns.length > 1 ? ' and others are' : ' is') + ' thinking…';
       }
       if (this.coachMsg) st = this.coachMsg;
-      this.status.textContent = st;
+      // "{s}" in a status counts down live
+      this.statusTpl = st.includes('{s}') ? st : null;
+      this.status.textContent = this.statusTpl ? st.replace('{s}', Math.max(0, Math.ceil(((this.deadline || Date.now()) - Date.now()) / 1000))) : st;
       this.renderButtons();
     }
     seatPos(s) {
@@ -669,6 +673,12 @@
       if (!this.view || !this.meta) return;
       const p = this.deadline ? clamp((this.deadline - Date.now()) / (this.total || 1), 0, 1) : 1;
       this.meta.turns.forEach((s) => { const el = this.seatEls[s]; if (el) el.style.setProperty('--p', p); });
+      if (this.statusTpl) {
+        const left = Math.max(0, (this.deadline || Date.now()) - Date.now());
+        const t = this.statusTpl.replace('{s}', Math.ceil(left / 1000));
+        if (this.status.textContent !== t) this.status.textContent = t;
+        if (this.game.ui.autoAct) { const a = this.game.ui.autoAct(this.view, this.ctx(), left); if (a) this.act(a); }
+      }
       if (this.countdownEl && this.nextAt) { const secs = Math.max(0, Math.ceil((this.nextAt - Date.now()) / 1000)); this.countdownEl.textContent = 'Next round in ' + secs + 's'; }
     }
     act(a) { if (this.app.client) this.app.client.send({ t: 'act', a }); }
@@ -787,6 +797,7 @@
             setTimeout(() => CR.sfx('deal', 10), w + 520);
           } break;
           case 'shuffle': CR.sfx('shuffle'); break;
+          case 'show': CR.sfx('pop'); CR.haptic(30); break;
           case 'draw': CR.sfx('flick'); break;
           case 'play': CR.sfx('place'); break;
           case 'collect': setTimeout(() => CR.sfx('flick'), 60); break;

@@ -137,6 +137,8 @@
     /* -------- render -------- */
     render(layout, opt) {
       opt = opt || {};
+      if (this.ptr && this.ptr.drag && !opt.force) { this.pending = [layout, opt]; this.layout = layout; return; }
+      this.pending = null;
       this.layout = layout;
       const W = this.W, H = this.H;
       const cw = layout.cwN ? W * layout.cwN : CR.cardW(W, H);
@@ -446,7 +448,8 @@
             const to = this.pileAt(lx, ly, P.rec.pile);
             if (to) handled = this.h.drop(P.rec.pile, P.drag.info.idx, to);
           }
-          if (!handled && this.layout) this.render(this.layout, { sel: this.lastSel });
+          if (!handled && this.layout) this.render(this.layout, Object.assign({}, this.pending ? this.pending[1] : {}, { sel: this.lastSel }));
+          else if (this.pending) { const [l, o] = this.pending; this.render(l, Object.assign({}, o, { sel: this.lastSel })); }
           return;
         }
         if (P.cancel) return;
@@ -523,7 +526,9 @@
         // lifted off the hand: close the gap and show where it will land
         if (D.key !== 'table') { D.key = 'table'; this.previewPile(D, D.pd.cards.filter((c) => c.u !== P.rec.u), null); D.slot = null; }
         this.liftWave(D, null);
-        const to = this.pileAt(lx, ly, D.pd.id, true) || (this.h.dropHint && this.h.dropHint(P.rec.u));
+        // aim with the card you can see (it floats above the finger), not with the finger
+        const c = P.rec.cur || { x: lx, y: ly };
+        const to = this.pileAt(c.x, c.y, D.pd.id, true) || this.pileAt(lx, ly, D.pd.id, true) || (this.h.dropHint && this.h.dropHint(P.rec.u));
         this.markDrop(to);
         D.over = to || 'table';
         return;
@@ -615,7 +620,7 @@
       let best = null, bd = 1e9;
       for (const [id, { r, p }] of this.pileRects) {
         if (id === exclude || !(dropOnly ? p.drop : p.drag || p.slot)) continue;
-        const pad = this.cw * 0.25;
+        const pad = this.cw * (dropOnly ? 0.45 : 0.25);
         if (x >= r.x0 - pad && x <= r.x1 + pad && y >= r.y0 - pad && y <= r.y1 + pad) {
           const d = Math.hypot((r.x0 + r.x1) / 2 - x, Math.min(Math.abs(r.y0 - y), Math.abs(r.y1 - y)));
           if (d < bd) { bd = d; best = id; }

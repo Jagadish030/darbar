@@ -103,7 +103,7 @@
         case 'act':
           if (seat >= 0 && !this.waiting) {
             // practice undo: remember the table just before each of your own moves
-            if (this.mode === 'solo' && !this.game.solo && !this.isBot(seat)) { this.undoStack.push(CR.clone(this.state)); if (this.undoStack.length > 30) this.undoStack.shift(); }
+            if (this.mode === 'solo' && !this.game.solo && !this.isBot(seat) && !(m.a && m.a.type === 'arrange')) { this.undoStack.push(CR.clone(this.state)); if (this.undoStack.length > 30) this.undoStack.shift(); }
             if (this.apply(seat, m.a) && this.mode === 'solo') this.undoStack.pop();
           } else if (seat >= 0 && m.a && m.a.type === 'see') this.apply(seat, m.a);
           break;
@@ -203,7 +203,7 @@
       this.timers.push(setTimeout(() => this.pump(true), 1500));
       return false;
     }
-    clearTimers() { this.timers.forEach(clearTimeout); this.timers = []; clearTimeout(this.waitT); clearTimeout(this.turnT); clearTimeout(this.nextT); this.waiting = false; }
+    clearTimers() { this.timers.forEach(clearTimeout); this.timers = []; clearTimeout(this.alarmT); clearTimeout(this.waitT); clearTimeout(this.turnT); clearTimeout(this.nextT); this.waiting = false; }
     seatPlayer(s) { return this.players.find((p) => p.pid === this.seatPids[s]); }
     isBot(s) { const p = this.seatPlayer(s); return !p || p.bot || !p.connected; }
     speed() { return CR.settings.speed || 1; }
@@ -219,6 +219,18 @@
         this.waiting = true;
         clearTimeout(this.waitT);
         this.waitT = setTimeout(() => { this.waiting = false; try { g.tick(st); } catch (e) { console.error(e); } this.version++; this.pump(); }, w / this.speed());
+      }
+      if (!resendOnly) {
+        clearTimeout(this.alarmT);
+        if (st.alarm) {
+          const ver = this.version;
+          this.alarmT = setTimeout(() => {
+            if (ver !== this.version || !st.alarm) return;
+            st.alarm = 0;
+            try { g.tick(st); } catch (e) { console.error(e); }
+            this.version++; this.pump();
+          }, Math.max(0, st.alarm - Date.now()));
+        }
       }
       const turns = this.waiting ? [] : g.turn(st);
       // turn timer for humans
@@ -255,7 +267,7 @@
       const meta = {
         game: this.gameId, opts: this.opts, code: this.code, mode: this.mode, version: this.version, tv: this.display, undo: this.canUndo(),
         names: this.seatPids.map((pid) => { const p = this.players.find((x) => x.pid === pid) || {}; return { name: p.name, color: p.color, emoji: p.emoji, bot: !!p.bot, connected: p.connected !== false, pid }; }),
-        turns, remain: this.deadline ? this.deadline - Date.now() : 0, total: T * 1000,
+        turns, remain: this.deadline ? this.deadline - Date.now() : st.alarm ? Math.max(0, st.alarm - Date.now()) : 0, total: this.deadline ? T * 1000 : st.alarm ? st.alarmTotal || 1 : T * 1000,
         autoNext: this.autoNextAt ? this.autoNextAt - Date.now() : 0, hostPid: this.me,
         captain: this.display ? (this.players.find((p) => !p.bot && p.connected) || {}).pid || null : null,
       };

@@ -69,8 +69,8 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .tile .art::after { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, transparent 55%, rgba(0,0,0,.35)); }
 .tile .art .card { position: absolute; left: 50%; bottom: -16px; --cw: 52px; transform-origin: 50% 110%; }
 .tile .txt { padding: 10px 12px 12px; }
-.tile b { display: block; font-family: 'Bodoni Moda', serif; font-weight: 600; font-size: 17px; }
-.tile i { display: block; font-style: normal; font-size: 11.5px; color: var(--muted); margin-top: 3px; line-height: 1.35; min-height: 31px; }
+.tile .txt b { display: block; font-family: 'Bodoni Moda', serif; font-weight: 600; font-size: 17px; }
+.tile .txt i { display: block; font-style: normal; font-size: 11.5px; color: var(--muted); margin-top: 3px; line-height: 1.35; min-height: 31px; }
 .tile .pc { position: absolute; top: 86px; right: 9px; z-index: 2; padding: 2px 7px; border-radius: 8px; background: rgba(0,0,0,.55); font-size: 10px; font-weight: 700; color: var(--gold-l); letter-spacing: .04em; }
 .tile .solo { position: absolute; top: 9px; left: 9px; z-index: 2; padding: 2px 7px; border-radius: 8px; background: rgba(210,174,100,.9); font-size: 10px; font-weight: 800; color: #1d1608; }
 
@@ -292,3 +292,4 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .hc .card.mini { --cw: 34px; position: relative; width: var(--cw); height: calc(var(--cw) * 1.4); font-size: calc(var(--cw) / 10); }
 .hc .card.mini.top .cf { box-shadow: 0 0 0 .2em var(--gold); }
 .hsub { margin: 18px 0 0; font-size: 14px; color: var(--muted); font-weight: 700; }
+.famfoot { display: flex; justify-content: center; margin-top: 10px; }
