@@ -285,14 +285,18 @@
           piles.push(CR.L.oppHand(ctx, s, h, v.phase === 'roundEnd' || v.phase === 'gameOver' ? { scale: 0.5, sp: 0.3, maxW: 0.36 } : null));
         });
         if (mine) {
-          const G2 = rummyGroups(L, mine);
-          const flat = G2.flat().map((u) => mine.find((c) => c.u === u));
           const o = opt(v.wildRank);
-          const meta = G2.map((g) => {
-            const cs = g.map((u) => mine.find((c) => c.u === u));
-            const k = g.length >= 3 ? M.classify(cs, o) : null;
-            const pts = CR.sum(cs, (c) => (o.isJoker(c) ? 0 : val(c)));
-            return { n: g.length, text: k === 'pure' ? 'Pure ✓' : k === 'seq' ? 'Seq ✓' : k === 'set' ? 'Set ✓' : g.length > 1 ? pts + ' pts' : '', cls: k ? 'ok' : 'bad' };
+          const by = {};
+          mine.forEach((c) => (by[c.u] = c));
+          const flat = handOrder(L, mine, (h) => initOrder(h, v.wildRank)).map((u) => by[u]);
+          const segs = segment(flat, (cs) => M.classify(cs, o), true);
+          const meta = segs.map((g) => {
+            const pts = CR.sum(g.cards, (c) => (o.isJoker(c) ? 0 : val(c)));
+            const k = g.kind;
+            // a would-be set with a suit repeated (two decks) is not a set: say why
+            const nat = g.cards.filter((c) => !o.isJoker(c));
+            const dupSet = !k && g.cards.length >= 3 && g.cards.length <= 4 && nat.length >= 2 && nat.every((c) => c.r === nat[0].r) && new Set(nat.map((c) => c.s)).size < nat.length;
+            return { n: g.cards.length, text: k === 'pure' ? 'Pure ✓' : k === 'seq' ? 'Seq ✓' : k === 'set' ? 'Set ✓' : dupSet ? 'Same suit twice' : pts ? pts + ' pts' : '', cls: k ? 'ok' : 'bad' };
           });
           piles.push(CR.L.myHand(ctx, v.me, flat, { groups: meta, reorder: true, sp: 0.36 }));
         }
@@ -325,8 +329,6 @@
         const b = [];
         if (v.me < 0 || !v.hands[v.me]) return b;
         const myTurn = v.turn === v.me;
-        if (ctx.sel.size >= 2) b.push({ label: 'Group', fn: () => { groupSel(ctx); } });
-        if (ctx.sel.size >= 1 && ctx.local.groups && ctx.local.groups.length) b.push({ label: 'Ungroup', fn: () => { ungroupSel(ctx); } });
         b.push({ label: 'Sort', fn: () => { sortGroups(v, ctx); } });
         b.push({ label: 'Auto', hint: true, fn: () => { autoGroups(v, ctx); } });
         if (v.discard.length > 1) b.push({ label: 'Discards', fn: () => RU.showHistory(v) });
@@ -350,34 +352,82 @@
   };
 
   function toggle(set, u) { if (set.has(u)) set.delete(u); else set.add(u); }
-  function rummyGroups(L, hand) {
+  /* your hand is one row, in the order you put it. The game never asks you to "group":
+     it reads the row and finds the best sets and sequences in it, left to right. */
+  function handOrder(L, hand, init) {
     const have = new Set(hand.map((c) => c.u));
-    if (!L.groups) {
-      L.groups = [];
-      const bySuit = {};
-      CR.sortHand(hand).forEach((c) => (bySuit[c.s] = bySuit[c.s] || []).push(c.u));
-      for (const s of ['S', 'H', 'C', 'D', 'J']) if (bySuit[s]) L.groups.push(bySuit[s]);
+    if (!L.order) L.order = L.groups ? L.groups.flat() : init ? init(hand) : CR.sortHand(hand).map((c) => c.u);
+    delete L.groups;
+    const o = L.order.filter((u) => have.has(u));
+    const seen = new Set(o);
+    hand.forEach((c) => { if (!seen.has(c.u)) o.push(c.u); });
+    return (L.order = o);
+  }
+  /* split a row into groups without reordering it: cover as many cards as possible with valid melds,
+     prefer one long run to two short ones, and (rummy) make sure a pure + a second sequence show up */
+  function segment(cards, kindOf, rule) {
+    const n = cards.length, NEG = -1e9;
+    const kind = {};
+    for (let i = 0; i < n; i++) for (let j = i + 3; j <= n; j++) kind[i * 32 + j] = kindOf(cards.slice(i, j));
+    const dp = Array.from({ length: n + 1 }, () => new Array(6).fill(NEG));
+    const bk = Array.from({ length: n + 1 }, () => new Array(6).fill(null));
+    dp[0][0] = 0;
+    const relax = (j, st, sc, b) => { if (sc > dp[j][st]) { dp[j][st] = sc; bk[j][st] = b; } };
+    for (let i = 0; i < n; i++)
+      for (let st = 0; st < 6; st++) {
+        const cur = dp[i][st];
+        if (cur === NEG) continue;
+        relax(i + 1, st, cur - 1, { i, st, k: null });
+        const p = Math.floor(st / 3), q = st % 3;
+        for (let j = i + 3; j <= n; j++) {
+          const k = kind[i * 32 + j];
+          if (!k) continue;
+          const np = Math.min(1, p + (k === 'pure' ? 1 : 0)), nq = Math.min(2, q + (k === 'set' ? 0 : 1));
+          relax(j, np * 3 + nq, cur + (j - i) * 100 - 1, { i, st, k });
+        }
+      }
+    let best = 0, bs = NEG;
+    for (let st = 0; st < 6; st++) {
+      if (dp[n][st] === NEG) continue;
+      const sc = dp[n][st] + (rule && st >= 5 ? 50 : 0);
+      if (sc > bs) { bs = sc; best = st; }
     }
-    let g = L.groups.map((x) => x.filter((u) => have.has(u))).filter((x) => x.length);
-    const seen = new Set(g.flat());
-    const extra = hand.filter((c) => !seen.has(c.u)).map((c) => c.u);
-    if (extra.length) g.push(extra);
-    L.groups = g;
-    return g;
+    const segs = [];
+    for (let j = n, st = best; j > 0; ) { const b = bk[j][st]; segs.unshift({ cards: cards.slice(b.i, j), kind: b.k }); j = b.i; st = b.st; }
+    // loose cards next to each other read as one group
+    const out = [];
+    for (const g of segs) {
+      const last = out[out.length - 1];
+      if (!g.kind && last && !last.kind) last.cards = last.cards.concat(g.cards);
+      else out.push({ cards: g.cards.slice(), kind: g.kind });
+    }
+    // keep a would-be set (same rank, 3+ cards) apart from the loose cards around it, so its label can explain
+    const res = [];
+    for (const g of out) {
+      if (g.kind) { res.push(g); continue; }
+      let cur = [];
+      const flush = () => { if (cur.length) res.push({ cards: cur, kind: null }); cur = []; };
+      for (let i = 0; i < g.cards.length; ) {
+        let j = i;
+        while (j < g.cards.length && g.cards[j].r === g.cards[i].r && g.cards[j].s !== 'J') j++;
+        if (j - i >= 3) { flush(); res.push({ cards: g.cards.slice(i, j), kind: null }); i = j; }
+        else { cur.push(g.cards[i]); i++; }
+      }
+      flush();
+    }
+    // merge plain loose neighbours back together
+    const fin = [];
+    for (const g of res) {
+      const last = fin[fin.length - 1];
+      const sameRank = (cs) => cs.length >= 3 && cs.every((c) => c.r === cs[0].r && c.s !== 'J');
+      if (!g.kind && last && !last.kind && !sameRank(g.cards) && !sameRank(last.cards)) last.cards = last.cards.concat(g.cards);
+      else fin.push(g);
+    }
+    return fin;
   }
-  function groupSel(ctx) {
-    const sel = [...ctx.sel];
-    const L = ctx.local;
-    L.groups = L.groups.map((g) => g.filter((u) => !ctx.sel.has(u))).filter((g) => g.length);
-    L.groups.push(sel);
-    ctx.sel.clear();
-  }
-  function ungroupSel(ctx) {
-    const L = ctx.local;
-    const sel = [...ctx.sel];
-    L.groups = L.groups.map((g) => g.filter((u) => !ctx.sel.has(u))).filter((g) => g.length);
-    sel.forEach((u) => L.groups.push([u]));
-    ctx.sel.clear();
+  function initOrder(hand, wr) {
+    const o = opt(wr);
+    return sortCards(hand, wr).flatMap((g) => orderGroup(g, o).map((c) => c.u));
   }
   /* tidy a hand: jokers (printed and wild) move to the groups they complete, and a stray card that
      spoils a group is set aside. Looks two moves ahead, so "drop the stray, slot the joker" is found. */
@@ -435,25 +485,42 @@
     return out.concat(jk);
   }
   function setGroups(ctx, groups, o) {
-    ctx.local.groups = groups.filter((g) => g.length).map((g) => orderGroup(g, o).map((c) => c.u));
+    ctx.local.order = groups.filter((g) => g.length).flatMap((g) => orderGroup(g, o).map((c) => c.u));
+    delete ctx.local.groups;
     ctx.sel.clear();
   }
-  function sortGroups(v, ctx) {
-    const hand = v.hands[v.me], o = opt(v.wildRank);
+  /* Sort: by suit, with sets lifted out into their own groups and jokers slotted where they complete one */
+  function sortCards(hand, wr) {
+    const o = opt(wr);
+    const r = M.solve(hand, opt(wr, false), 30000);
+    const sets = r.groups.filter((g) => M.classify(g, o) === 'set').map((g) => g.filter((c) => !o.isJoker(c) || c.s !== 'J'));
+    const inSet = new Set(sets.flat().map((c) => c.u));
     const by = {};
-    CR.sortHand(hand).forEach((c) => (by[c.s] = by[c.s] || []).push(c));
-    const groups = ['S', 'H', 'C', 'D', 'J'].filter((s) => by[s]).map((s) => by[s]);
-    setGroups(ctx, fitWilds(groups, o), o);
+    CR.sortHand(hand.filter((c) => !inSet.has(c.u))).forEach((c) => (by[c.s] = by[c.s] || []).push(c));
+    const groups = ['S', 'H', 'C', 'D', 'J'].filter((s) => by[s]).map((s) => by[s]).concat(sets);
+    return fitWilds(groups, o);
   }
-  function autoGroups(v, ctx) {
-    const hand = v.hands[v.me], o = opt(v.wildRank);
-    const r = M.solve(hand, opt(v.wildRank, false), 40000);
+  /* Auto: the best arrangement there is. With a complete hand that is exactly the winning layout,
+     with the card to throw set aside on the right. */
+  function bestCards(hand, wr) {
+    const o = opt(wr);
+    if (hand.length === 13) { const g = arrange(hand, wr); if (g) return g; }
+    if (hand.length === 14) {
+      // the likeliest card to throw is one the best layout leaves loose; try those first
+      const r0 = M.solve(hand, opt(wr, false), 30000);
+      const loose = new Set(r0.rest.map((c) => c.u));
+      const order = hand.slice().sort((a, b) => (loose.has(b.u) - loose.has(a.u)) || (o.isJoker(a) ? -99 : val(a)) - (o.isJoker(b) ? -99 : val(b))).reverse().sort((a, b) => loose.has(b.u) - loose.has(a.u));
+      for (const c of order) { const g = arrange(hand.filter((x) => x !== c), wr); if (g) return g.concat([[c]]); }
+    }
+    const r = M.solve(hand, opt(wr, false), 40000);
     const groups = r.groups.map((g) => g.slice());
     const by = {};
     CR.sortHand(r.rest).forEach((c) => (by[c.s] = by[c.s] || []).push(c));
     for (const s of ['S', 'H', 'C', 'D', 'J']) if (by[s]) groups.push(by[s]);
-    setGroups(ctx, fitWilds(groups, o), o);
+    return fitWilds(groups, o);
   }
+  function sortGroups(v, ctx) { setGroups(ctx, sortCards(v.hands[v.me], v.wildRank), opt(v.wildRank)); }
+  function autoGroups(v, ctx) { setGroups(ctx, bestCards(v.hands[v.me], v.wildRank), opt(v.wildRank)); }
   let warnKey = '', warnText = '';
   function declareWarn(v, fin) {
     const hand = v.hands[v.me];
@@ -467,23 +534,20 @@
   }
   function declareAct(v, ctx, fin) {
     if (fin == null) fin = [...ctx.sel][0];
-    const groups = (ctx.local.groups || []).map((g) => g.filter((u) => u !== fin)).filter((g) => g.length);
+    const hand = v.hands[v.me], by = {};
+    hand.forEach((c) => (by[c.u] = c));
+    const row = handOrder(ctx.local, hand, (h) => initOrder(h, v.wildRank)).filter((u) => u !== fin).map((u) => by[u]);
+    const o = opt(v.wildRank);
+    const groups = segment(row, (cs) => M.classify(cs, o), true).map((g) => g.cards.map((c) => c.u));
     return { action: { type: 'declare', u: fin, groups }, clear: true };
   }
-  function reorderIn(L, u, toIdx, joinRight) {
-    if (!L.groups) return;
-    const flat = [];
-    L.groups.forEach((g, gi) => g.forEach((x) => flat.push({ u: x, g: gi })));
-    const from = flat.findIndex((x) => x.u === u);
-    if (from < 0) return;
-    const [item] = flat.splice(from, 1);
-    toIdx = Math.max(0, Math.min(flat.length, toIdx));
-    const nb = joinRight ? flat[toIdx] || flat[toIdx - 1] : flat[toIdx - 1] || flat[toIdx];
-    item.g = nb ? nb.g : 0;
-    flat.splice(toIdx, 0, item);
-    const ng = [];
-    flat.forEach((x) => { (ng[x.g] = ng[x.g] || []).push(x.u); });
-    L.groups = ng.filter(Boolean);
+  function reorderIn(L, u, toIdx) {
+    if (!L.order && L.groups) L.order = L.groups.flat();
+    if (!L.order) return;
+    const o = L.order.filter((x) => x !== u);
+    if (o.length === L.order.length) return;
+    o.splice(Math.max(0, Math.min(o.length, toIdx)), 0, u);
+    L.order = o;
   }
   /* the open pile: the last few throws fanned so you can read them, older ones squared up beneath */
   function openPile(v, ctx, o) {
@@ -506,7 +570,7 @@
     const picks = (v.picks || []).map((p, s) => (p && p.length ? `<div class="hrow"><div class="hn">${nm(s)} picked up</div><div class="hc">${p.map((c) => CR.miniCard(c.r + c.s)).join('')}</div></div>` : '')).join('');
     CR.App.sheet(`<h2>Open pile</h2><p class="lead">Every card thrown this deal, oldest first. The card with the gold edge is on top.</p><div class="history">${rows}</div>${picks ? '<h3 class="hsub">Taken from the pile</h3><div class="history">' + picks + '</div>' : ''}`);
   }
-  CR.RummyUI = { rummyGroups, groupSel, ungroupSel, reorderIn, toggle, openPile, showHistory };
-  game._test = { arrange, sortGroups, autoGroups, fitWilds, orderGroup };
+  CR.RummyUI = { handOrder, segment, reorderIn, toggle, openPile, showHistory };
+  game._test = { arrange, sortGroups, autoGroups, fitWilds, orderGroup, segment, initOrder, handOrder, reorderIn, declareAct, opt };
   CR.register(game);
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -223,14 +223,17 @@
           else if (rec.pos.z !== target.z && !rec.anim) { rec.el.style.zIndex = target.z; rec.pos.z = target.z; }
         });
         if (p._grp) {
+          const mine = [];
           p._grp.forEach((g) => {
             let el = this.grp[grpI];
             if (!el) { el = $('div', 'grplabel', this.labelsL); this.grp[grpI] = el; }
             el.textContent = g.meta.text || '';
             el.className = 'grplabel ' + (g.meta.cls || '');
-            el.style.left = g.cx + 'px'; el.style.top = g.top - 6 + 'px';
+            el.style.top = g.top - 6 + 'px';
+            mine.push({ el, cx: g.cx });
             grpI++;
           });
+          this.spreadLabels(mine);
         }
       });
       for (let i = grpI; i < this.grp.length; i++) this.grp[i].textContent = '';
@@ -356,6 +359,21 @@
       this.grp.forEach((g) => (g.textContent = ''));
       this.layout = null;
     }
+    /* group labels never sit on top of each other: nudge neighbours apart, keep them on screen */
+    spreadLabels(list) {
+      const items = list.filter((q) => q.el.textContent).map((q) => ({ el: q.el, w: q.el.offsetWidth || 50, x: q.cx })).sort((a, b) => a.x - b.x);
+      const gap = 4, W = this.W;
+      for (let i = 1; i < items.length; i++) {
+        const a = items[i - 1], b = items[i], need = a.x + a.w / 2 + gap + b.w / 2;
+        if (b.x < need) b.x = need;
+      }
+      for (let i = items.length - 1; i >= 0; i--) {
+        const b = items[i], maxX = i === items.length - 1 ? W - b.w / 2 - 4 : items[i + 1].x - items[i + 1].w / 2 - gap - b.w / 2;
+        if (b.x > maxX) b.x = maxX;
+      }
+      items.forEach((q) => (q.el.style.left = Math.max(q.w / 2 + 4, q.x) + 'px'));
+      list.forEach((q) => { if (!q.el.textContent) q.el.style.left = q.cx + 'px'; });
+    }
     /* sweep every card on the table into the dealer's hands, ready for the next deal */
     collect(posN) {
       const p = this.pt(posN.x, posN.y);
@@ -383,7 +401,7 @@
         const rec = this.byEl.get(el);
         if (!rec || !this.cards.has(rec.u)) return;
         const box = this.el.getBoundingClientRect();
-        this.ptr = { id: e.pointerId, x0: e.clientX, y0: e.clientY, lx: e.clientX, lt: performance.now(), vx: 0, rec, box, drag: null, t0: Date.now() };
+        this.ptr = { id: e.pointerId, x0: e.clientX, y0: e.clientY, lx: e.clientX, lt: performance.now(), vx: 0, rec, box, drag: null, t0: Date.now(), touch: e.pointerType !== 'mouse', sc: 1, lift: 0, mx: e.clientX, my: e.clientY };
         e.preventDefault();
       });
       window.addEventListener('pointermove', (e) => {
@@ -405,22 +423,17 @@
           CR.haptic && CR.haptic(6);
         }
         if (!P.drag) return;
-        const tilt = clamp(P.vx * 9, -14, 14);
-        P.drag.recs.forEach((r, i) => {
-          r.cur = { x: r.start.x + dx, y: r.start.y + dy, r: r.start.r * 0.3 + tilt, s: r.start.s * 1.08, z: 9000 + i };
-          r.el.style.zIndex = 9000 + i;
-          r.el.style.transform = this.T(r.cur);
-        });
-        const lx = e.clientX - P.box.left, ly = e.clientY - P.box.top;
-        if (P.drag.mode === 'move') {
-          const to = this.pileAt(lx, ly, P.rec.pile);
-          for (const [id, el] of this.slots) el.classList.toggle('droptarget', id === to);
-        } else this.moveReorder(P, lx, ly);
+        P.mx = e.clientX; P.my = e.clientY;
+        this.kickDrag(P);
       });
       const up = (e) => {
         const P = this.ptr;
         if (!P || e.pointerId !== P.id) return;
         this.ptr = null;
+        if (P.raf) { cancelAnimationFrame(P.raf); P.raf = 0; }
+        clearTimeout(P.rt);
+        // a quick flick still lands where the finger was
+        if (P.drag && (P.mx !== e.clientX || P.my !== e.clientY)) { P.mx = e.clientX; P.my = e.clientY; this.ptr = P; this.dragFrame(P); this.ptr = null; if (P.raf) { cancelAnimationFrame(P.raf); P.raf = 0; } clearTimeout(P.rt); }
         if (P.drag) {
           // cards land from where the finger let go, never snap back from their old spot
           P.drag.recs.forEach((r) => { r.el.classList.remove('dragging'); if (r.cur) r.pos = r.cur; });
@@ -443,6 +456,7 @@
       window.addEventListener('pointercancel', (e) => {
         if (!this.ptr || this.ptr.id !== e.pointerId) return;
         const P = this.ptr; this.ptr = null;
+        if (P.raf) { cancelAnimationFrame(P.raf); P.raf = 0; }
         if (P.drag && this.layout) {
           P.drag.recs.forEach((r) => { r.el.classList.remove('dragging'); if (r.cur) r.pos = r.cur; });
           if (P.drag.others) { P.drag.others.forEach((r) => (r.el.style.transition = '')); this.settleWave(P.drag); }
@@ -450,6 +464,42 @@
           this.render(this.layout, { sel: this.lastSel });
         }
       });
+    }
+    /* one frame of a drag: the card stays under (just above) your finger, grows so you can read it,
+       and settles its size and tilt smoothly instead of jumping */
+    kickDrag(P) {
+      if (P.raf) return;
+      P.raf = requestAnimationFrame(() => this.dragFrame(P));
+      // never let a slow frame leave the card behind the finger
+      clearTimeout(P.rt);
+      P.rt = setTimeout(() => { if (P.raf) { cancelAnimationFrame(P.raf); this.dragFrame(P); } }, 40);
+    }
+    dragFrame(P) {
+      P.raf = 0;
+      clearTimeout(P.rt);
+      if (this.ptr !== P || !P.drag) return;
+      const lx = P.mx - P.box.left, ly = P.my - P.box.top;
+      const dx = P.mx - P.x0, dy = P.my - P.y0;
+      const D = P.drag;
+      if (D.mode === 'move') {
+        const to = this.pileAt(lx, ly, P.rec.pile);
+        for (const [id, el] of this.slots) el.classList.toggle('droptarget', id === to);
+      } else this.moveReorder(P, lx, ly);
+      const reorder = D.mode === 'reorder', table = reorder && D.key === 'table';
+      const sT = reorder ? (table ? 1.65 : 1.3) : 1.1;
+      const ch = this.ch * (P.rec.start ? P.rec.start.s : 1);
+      // on a phone the finger hides the card: carry it a little above the fingertip
+      const lT = P.touch ? -ch * (reorder ? (table ? 0.62 : 0.42) : 0.18) : 0;
+      P.sc += (sT - P.sc) * 0.28;
+      P.lift += (lT - P.lift) * 0.28;
+      P.tilt = (P.tilt || 0) + (clamp(P.vx * 9, -14, 14) - (P.tilt || 0)) * 0.3;
+      D.recs.forEach((r, i) => {
+        r.cur = { x: r.start.x + dx, y: r.start.y + dy + P.lift, r: r.start.r * 0.3 + P.tilt, s: r.start.s * P.sc, z: 9000 + i };
+        r.el.style.zIndex = 9000 + i;
+        r.el.style.transform = this.T(r.cur);
+      });
+      P.vx *= 0.85;
+      if (Math.abs(sT - P.sc) > 0.004 || Math.abs(lT - P.lift) > 0.4 || Math.abs(P.tilt) > 0.3) this.kickDrag(P);
     }
     /* hand reordering: the other cards slide apart to show exactly where the card will go */
     startReorder(rec, pd) {
@@ -468,7 +518,7 @@
     }
     moveReorder(P, lx, ly) {
       const D = P.drag;
-      const overTable = ly < D.top - this.ch * 0.3;
+      const overTable = ly < D.top - this.ch * 0.15;
       if (overTable) {
         // lifted off the hand: close the gap and show where it will land
         if (D.key !== 'table') { D.key = 'table'; this.previewPile(D, D.pd.cards.filter((c) => c.u !== P.rec.u), null); D.slot = null; }
@@ -531,14 +581,18 @@
       // group labels follow the cards, with the new verdicts
       const start = D.pd._grpStart || 0, old = (D.pd._grp || []).length;
       const g = p._grp || [];
+      const list = [];
       for (let i = 0; i < Math.max(old, g.length); i++) {
-        const el = this.grp[start + i];
+        let el = this.grp[start + i];
+        if (!el && g[i] && pile && start + i === this.grp.length) { el = $('div', 'grplabel', this.labelsL); this.grp.push(el); }
         if (!el) continue;
         if (!g[i] || !pile) { el.textContent = ''; continue; }
         el.textContent = g[i].meta.text || '';
         el.className = 'grplabel ' + (g[i].meta.cls || '');
-        el.style.left = g[i].cx + 'px'; el.style.top = g[i].top - 6 + 'px';
+        el.style.top = g[i].top - 6 + 'px';
+        list.push({ el, cx: g[i].cx });
       }
+      this.spreadLabels(list);
     }
     endReorder(P, lx, ly) {
       const D = P.drag;

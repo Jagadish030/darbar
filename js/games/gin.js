@@ -167,12 +167,13 @@
         if (v.hands[opp]) piles.push(CR.L.oppHand(ctx, opp, v.hands[opp], v.hands[opp][0] && v.hands[opp][0].r != null ? { scale: 0.55, sp: 0.4, angle: 0, maxW: 0.8 } : null));
         if (v.me >= 0) {
           const mine = v.hands[v.me];
-          const G2 = RU.rummyGroups(ctx.local, mine);
-          const flat = G2.flat().map((u) => mine.find((c) => c.u === u));
-          const meta = G2.map((g) => {
-            const cs = g.map((u) => mine.find((c) => c.u === u));
-            const k = g.length >= 3 ? M.classify(cs, opt()) : null;
-            return { n: g.length, text: k === 'set' ? 'Set ✓' : k ? 'Run ✓' : g.length > 1 ? CR.sum(cs, val) + '' : '', cls: k ? 'ok' : 'bad' };
+          const by = {};
+          mine.forEach((c) => (by[c.u] = c));
+          const flat = RU.handOrder(ctx.local, mine, (h) => CR.sortHand(h, { rankVal: (x) => x }).map((c) => c.u)).map((u) => by[u]);
+          const segs = RU.segment(flat, (cs) => M.classify(cs, opt()), false);
+          const meta = segs.map((g) => {
+            const k = g.kind, pts = CR.sum(g.cards, val);
+            return { n: g.cards.length, text: k === 'set' ? 'Set ✓' : k ? 'Run ✓' : pts ? pts + ' pts' : '', cls: k ? 'ok' : 'bad' };
           });
           piles.push(CR.L.myHand(ctx, v.me, flat, { groups: meta, reorder: true, sp: 0.4, markUids: v.drawn != null ? [v.drawn] : null }));
         }
@@ -201,10 +202,10 @@
       buttons(v, ctx) {
         const b = [];
         if (v.me < 0) return b;
-        if (ctx.sel.size >= 2) b.push({ label: 'Group', fn: () => RU.groupSel(ctx) });
+        b.push({ label: 'Sort', fn: () => { ctx.local.order = CR.sortHand(v.hands[v.me], { rankVal: (x) => x }).map((c) => c.u); ctx.sel.clear(); } });
         b.push({ label: 'Auto', hint: true, fn: () => {
           const r = dw(v.hands[v.me]);
-          ctx.local.groups = r.groups.map((g) => g.map((c) => c.u)).concat(CR.sortHand(r.rest, { rankVal: (x) => x }).map((c) => [c.u]));
+          ctx.local.order = r.groups.flatMap((g) => g.map((c) => c.u)).concat(CR.sortHand(r.rest, { rankVal: (x) => x }).map((c) => c.u));
           ctx.sel.clear();
         } });
         if (v.discard.length > 1) b.push({ label: 'Discards', fn: () => RU.showHistory(v) });
@@ -216,7 +217,7 @@
         }
         return b;
       },
-      reorder(v, u, toIdx, ctx, joinRight) { RU.reorderIn(ctx.local, u, toIdx, joinRight); },
+      reorder(v, u, toIdx, ctx) { RU.reorderIn(ctx.local, u, toIdx); },
       dropCard(v, u, to) {
         if (v.turn !== v.me || v.phase !== 'discard') return null;
         if (v.drawnFrom === 'discard' && u === v.drawn) return null;
