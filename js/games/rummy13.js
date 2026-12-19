@@ -358,7 +358,7 @@
           const o = opt(v.wildRank);
           const by = {};
           mine.forEach((c) => (by[c.u] = c));
-          const flat = handOrder(L, mine, (h) => initOrder(h, v.wildRank), (ord, fresh, LL) => placeDrawn(ord, fresh, LL, mine, v.wildRank)).map((u) => by[u]);
+          const flat = handOrder(L, mine, (h) => initOrder(h, v.wildRank)).map((u) => by[u]);
           const segs = segment(flat, (cs) => M.classify(cs, o), true);
           const meta = segs.map((g) => {
             const pts = CR.sum(g.cards, (c) => (o.isJoker(c) ? 0 : val(c)));
