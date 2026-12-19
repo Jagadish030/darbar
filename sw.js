@@ -1,5 +1,5 @@
 /* Offline cache: solo games work without internet once loaded */
-const V = 'darbar-v5';
+const V = 'darbar-v6';
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(V).then((c) => c.addAll([
     './', 'index.html', 'config.js', 'manifest.webmanifest', 'css/app.css', 'css/table.css', 'css/cards.css',

@@ -32,6 +32,7 @@
 
   const App = {
     init() {
+      window.addEventListener('popstate', () => this.onBack());
       CR.installSprite();
       CR.applyTheme();
       document.addEventListener('pointerdown', () => CR.unlockAudio(), { once: true });
@@ -45,7 +46,7 @@
       window.addEventListener('beforeunload', () => { if (this.client && !this.client.isHost) this.client.send({ t: 'leave' }); });
       document.addEventListener('visibilitychange', () => { if (!document.hidden && this.client && this.client.dropped) this.reconnect(); });
     },
-    show(el) { if (this.screen) this.screen.remove(); this.screen = el; this.root.appendChild(el); },
+    show(el) { if (this.screen) this.screen.remove(); this.screen = el; this.root.appendChild(el); this.atHome = false; this.navPush(); },
     resumeSheet(r) {
       const g = CR.games[r.gameId];
       const s = this.sheet(`<h2>Bring your room back?</h2><p class="lead">Your ${esc(g.full)} room <b style="color:var(--gold-l)">${esc(r.code)}</b> was still open. Resume it and everyone reconnects on their own.</p>
@@ -74,12 +75,31 @@
     },
     sheet(html, opts) {
       opts = opts || {};
-      const s = h(`<div class="scrim${opts.center ? ' center' : ''}"><div class="sheet">${opts.center ? '' : '<div class="grab"></div>'}${html}</div></div>`);
+      const back = !opts.center && !opts.modal ? '<button class="sheetback" data-sheetback aria-label="Back">‹ Back</button>' : '';
+      const s = h(`<div class="scrim${opts.center ? ' center' : ''}"><div class="sheet">${opts.center ? '' : '<div class="grab"></div>'}${back}${html}</div></div>`);
       s.addEventListener('click', (e) => { if (e.target === s && !opts.modal) close(); });
-      const close = () => { s.remove(); opts.onClose && opts.onClose(); };
+      const close = () => { s.remove(); opts.onClose && opts.onClose(); this.navSettle(); };
       s.close = close;
+      s.modal = !!opts.modal;
+      const bb = s.querySelector('[data-sheetback]');
+      if (bb) bb.onclick = close;
       document.body.appendChild(s);
+      this.navPush();
       return s;
+    },
+    /* the phone's Back button: close the open sheet, leave a table (after asking), or return home.
+       Only on the home screen with nothing open does Back leave Darbar. */
+    navIdle() { return this.atHome && !document.querySelector('.scrim'); },
+    navPush() { if (!(history.state && history.state.darbar)) { try { history.pushState({ darbar: 1 }, ''); } catch (e) {} } },
+    navSettle() { if (this.navIdle() && history.state && history.state.darbar) { this._ignorePop = true; history.back(); } },
+    onBack() {
+      if (this._ignorePop) { this._ignorePop = false; return; }
+      const scrims = [...document.querySelectorAll('.scrim')];
+      const top = scrims[scrims.length - 1];
+      if (top) { if (!top.modal) (top.close || (() => top.remove()))(); }
+      else if (this.gs && this.screen === this.gs.el) this.confirm('Leave this table?', () => this.gs.leave(), 'Leave');
+      else if (!this.atHome) { const b = this.screen && this.screen.querySelector('[data-back]'); if (b) b.click(); else this.home(); }
+      if (!this.navIdle()) this.navPush();
     },
     confirm(text, yes, label) {
       const s = this.sheet(`<h2 style="font-size:20px">${esc(text)}</h2><div class="row2" style="margin-top:16px"><button class="btn ghost" data-no>Cancel</button><button class="btn gold" data-yes>${esc(label || 'Confirm')}</button></div>`, { center: true });
@@ -129,6 +149,8 @@
       el.querySelector('[data-settings]').onclick = () => this.settingsSheet();
       el.querySelector('[data-profile]').onclick = () => this.profileSheet(() => this.home());
       this.show(el);
+      this.atHome = true;
+      this.navSettle();
       if (msg) this.toast(msg);
     },
     familyHTML() {
@@ -575,6 +597,13 @@
       [...this.sel].forEach((u) => { if (!selectable.has(u)) this.sel.delete(u); });
       this.table.lastSel = this.sel;
       this.table.render(layout, { sel: this.sel, instant, delay });
+      // the status pill sits just above your hand and its group tags, whatever the screen
+      const hp = this.table.pileRects.get('hand' + v.me);
+      if (hp && !this.handMode && !this.tvScreen) {
+        const tags = hp.p.groups ? 30 : 6;
+        const top = hp.r.y0 - tags - (this.status.offsetHeight || 34) - 4;
+        this.status.style.top = Math.max(this.table.H * 0.45, top) + 'px';
+      } else this.status.style.top = '';
       this.renderSeats();
       this.renderTurnStrip();
       this.hud.innerHTML = (v.hud || []).map(([k, val]) => `<div class="hudchip"><i>${esc(k)}</i><b class="${/[♥♦]/.test(String(val)) ? 'red' : ''}">${esc(val)}</b></div>`).join('');

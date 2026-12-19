@@ -92,7 +92,13 @@
       let score = 0;
       const inMeld = new Array(n).fill(0); // 1 seq, 2 set
       for (const c of chosen) for (const i of c.idx) inMeld[i] = c.m.type === 'seq' ? 1 : 2;
-      if (o.rummyRule) {
+      if (o.display) {
+        // how a player wants the hand laid out: a pure sequence first of all, then a second sequence,
+        // then as few points left loose as possible (so a joker goes where it saves the most)
+        let loose = 0;
+        for (let i = 0; i < n; i++) if (!inMeld[i]) loose += val[i];
+        score = (pure ? 0 : 1000) + (seqs >= 2 ? 0 : 300) + loose;
+      } else if (o.rummyRule) {
         if (pure === 0) {
           for (let i = 0; i < n; i++) score += val[i];
           score = o.soft ? softRest(inMeld) + 25 : Math.min(score, o.cap || 80);

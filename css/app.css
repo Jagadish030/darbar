@@ -293,3 +293,5 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .hc .card.mini.top .cf { box-shadow: 0 0 0 .2em var(--gold); }
 .hsub { margin: 18px 0 0; font-size: 14px; color: var(--muted); font-weight: 700; }
 .famfoot { display: flex; justify-content: center; margin-top: 10px; }
+.sheetback { display: inline-block; margin: -4px 0 6px -6px; padding: 6px 10px; border-radius: 10px; font-size: 13px; font-weight: 700; color: var(--gold-l); background: rgba(255,255,255,.04); z-index: 2; }
+.sheetback:active { background: rgba(255,255,255,.1); }

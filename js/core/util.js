@@ -125,7 +125,14 @@
       return Object.assign({ id: 'hand' + seat, cards, x: p.x, y: p.y, kind: 'fanH', angle: p.a, scale: 0.44, sp: 0.13, maxW: 0.26, z: 2 }, extra || {});
     },
     myHand(ctx, seat, cards, extra) {
-      return Object.assign({ id: 'hand' + seat, cards, x: 0.5, y: 0.885, kind: 'hand', angle: 0, scale: 1.12, sp: 0.42, maxW: 0.9, z: 40, selectable: true }, extra || {});
+      // wide screens (laptop, TV) get a bigger hand; it always sits fully above the button bar
+      const wide = ctx.W && ctx.H && ctx.W > ctx.H * 1.2;
+      const p = Object.assign({ id: 'hand' + seat, cards, x: 0.5, y: 0.885, kind: 'hand', angle: 0, scale: wide ? 1.3 : 1.12, sp: 0.42, maxW: wide ? 0.62 : 0.9, z: 40, selectable: true }, extra || {});
+      if (ctx.W && ctx.H && ctx.cwN) {
+        const chS = ctx.cwN * ctx.W * 1.4 * p.scale;
+        p.y = Math.min(p.y, 1 - (chS * 0.58 + 6) / ctx.H);
+      }
+      return p;
     },
     hands(ctx, handsView, extraMine, extraOpp) {
       const out = [];

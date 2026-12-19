@@ -243,10 +243,18 @@
       for (const [id, el] of this.plabels) if (!labSeen.has(id)) { el.remove(); this.plabels.delete(id); }
 
       // animate
-      const n = moving.filter((m) => m.changed && !m.deck).length;
+      // only a deal is staggered card by card; an ordinary move (a throw, a pick-up, a re-sort) goes at once,
+      // so a thrown card never hangs in the air waiting for the rest of the hand to shuffle over
+      const fresh = moving.filter((m) => m.isNew && !m.deck).length;
       moving.sort((a, b) => a.order - b.order);
-      const step = instant ? 0 : n <= 2 ? 0 : n <= 6 ? 45 : Math.min(60, 1600 / n);
+      const step = instant ? 0 : fresh > 6 ? Math.min(60, 1600 / fresh) : 0;
       let k = 0;
+      // group tags wait until the dealt cards have landed
+      if (!instant && fresh > 6) {
+        clearTimeout(this.lblT);
+        this.labelsL.classList.add('wait');
+        this.lblT = setTimeout(() => { this.lblT = 0; this.labelsL.classList.remove('wait'); }, base + fresh * step + 650);
+      } else if (instant || !this.lblT) { clearTimeout(this.lblT); this.lblT = 0; this.labelsL.classList.remove('wait'); }
       for (const m of moving) {
         const { rec, target } = m;
         if (m.deck) {
@@ -257,7 +265,7 @@
           if (!instant) rec.el.animate([{ opacity: 0, transform: this.T(Object.assign({}, target, { y: target.y - 6, s: target.s * 0.96 })) }, { opacity: 1, transform: this.T(target) }], { duration: 260, delay: Math.max(0, base - 300), easing: 'ease-out', fill: 'backwards' });
           continue;
         }
-        const delay = m.changed ? base + k++ * step : 0;
+        const delay = m.changed ? base + (m.isNew ? k++ * step : 0) : 0;
         if (rec.up !== m.up) {
           rec.ci.style.transitionDelay = instant ? '0ms' : delay + 90 / this.speed + 'ms';
           rec.ci.style.transitionDuration = instant ? '0ms' : '';
@@ -278,8 +286,10 @@
         if (instant || !from) { rec.el.style.zIndex = target.z; continue; }
         const dist = Math.hypot(target.x - from.x, target.y - from.y);
         const dur = clamp(300 + dist * 0.42, 280, 720) / this.speed;
-        const mid = { x: from.x + (target.x - from.x) * 0.55, y: from.y + (target.y - from.y) * 0.55 - Math.min(26, dist * 0.06), r: from.r + (target.r - from.r) * 0.6, s: Math.max(from.s, target.s) * (dist > 30 ? 1.07 : 1) };
-        rec.el.style.zIndex = 4000 + k;
+        // a gentle arc; the size blends from start to finish (a lifted, enlarged card shrinks smoothly into the pile)
+        const grow = Math.abs(from.s - target.s) < 0.05 && dist > 30 ? 1.06 : 1;
+        const mid = { x: from.x + (target.x - from.x) * 0.55, y: from.y + (target.y - from.y) * 0.55 - Math.min(26, dist * 0.06), r: from.r + (target.r - from.r) * 0.6, s: (from.s + (target.s - from.s) * 0.6) * grow };
+        rec.el.style.zIndex = 4000 + (m.isNew ? k : 0) + (from.s > target.s * 1.2 ? 900 : 0);
         rec.el.classList.add('fly');
         const a = rec.el.animate([{ transform: this.T(from) }, { transform: this.T(mid), offset: 0.55 }, { transform: this.T(target) }], { duration: dur, delay: delay / this.speed, easing: 'cubic-bezier(.22,.72,.2,1)', fill: 'backwards' });
         rec.anim = a;

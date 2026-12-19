@@ -358,7 +358,7 @@
           const o = opt(v.wildRank);
           const by = {};
           mine.forEach((c) => (by[c.u] = c));
-          const flat = handOrder(L, mine, (h) => initOrder(h, v.wildRank)).map((u) => by[u]);
+          const flat = handOrder(L, mine, (h) => initOrder(h, v.wildRank), (ord, fresh, LL) => placeDrawn(ord, fresh, LL, mine, v.wildRank)).map((u) => by[u]);
           const segs = segment(flat, (cs) => M.classify(cs, o), true);
           const meta = segs.map((g) => {
             const pts = CR.sum(g.cards, (c) => (o.isJoker(c) ? 0 : val(c)));
@@ -442,14 +442,49 @@
   function toggle(set, u) { if (set.has(u)) set.delete(u); else set.add(u); }
   /* your hand is one row, in the order you put it. The game never asks you to "group":
      it reads the row and finds the best sets and sequences in it, left to right. */
-  function handOrder(L, hand, init) {
+  function handOrder(L, hand, init, place) {
     const have = new Set(hand.map((c) => c.u));
     if (!L.order) L.order = L.groups ? L.groups.flat() : init ? init(hand) : CR.sortHand(hand).map((c) => c.u);
     delete L.groups;
-    const o = L.order.filter((u) => have.has(u));
+    let o = L.order.filter((u) => have.has(u));
     const seen = new Set(o);
-    hand.forEach((c) => { if (!seen.has(c.u)) o.push(c.u); });
+    const fresh = hand.filter((c) => !seen.has(c.u));
+    if (fresh.length) o = place ? place(o, fresh, L) : o.concat(fresh.map((c) => c.u));
     return (L.order = o);
+  }
+  /* how good a row looks: cards covered by melds, minus loose points */
+  function rowScore(row, o) {
+    let sc = 0;
+    for (const g of segment(row, (cs) => M.classify(cs, o), true)) sc += g.kind ? g.cards.length * 100 + (g.kind === 'pure' ? 6 : g.kind === 'seq' ? 3 : 0) : -CR.sum(g.cards, (c) => (o.isJoker(c) ? 0 : val(c)));
+    return sc;
+  }
+  /* a card you draw: if you have not rearranged by hand, the hand re-sorts (pure, sequence, set);
+     if you have, the card slips into the spot where it fits best and nothing else moves */
+  function placeDrawn(order, fresh, L, hand, wr) {
+    const o = opt(wr), by = {};
+    hand.forEach((c) => (by[c.u] = c));
+    if (!L.manual) return sortCards(hand, wr).flatMap((g) => orderGroup(g, o).map((c) => c.u));
+    let row = order.slice();
+    for (const c of fresh) {
+      let best = row.length, bs = -1e9;
+      for (let i = 0; i <= row.length; i++) {
+        const t = row.slice(0, i).concat([c.u], row.slice(i));
+        // among equally good spots, sit next to a card of the same suit and the nearest rank
+        const nb = by[row[i - 1]], na = by[row[i]];
+        const near = (x) => (x && x.s === c.s ? 1 / (1 + Math.abs(x.r - c.r)) : 0) + (x && x.r === c.r ? 0.5 : 0);
+        const sc = rowScore(t.map((u) => by[u]), o) + 0.4 * Math.max(near(nb), near(na)) + (nb && nb.s === c.s && nb.r < c.r ? 0.05 : 0);
+        if (sc > bs) { bs = sc; best = i; }
+      }
+      row.splice(best, 0, c.u);
+      // the run it joined reads low to high again, jokers in the gaps
+      let at = 0;
+      for (const g of segment(row.map((u) => by[u]), (cs) => M.classify(cs, o), true)) {
+        const n = g.cards.length;
+        if (g.kind && g.kind !== 'set' && g.cards.some((x) => x.u === c.u)) { row.splice(at, n, ...orderGroup(g.cards, o).map((x) => x.u)); break; }
+        at += n;
+      }
+    }
+    return row;
   }
   /* split a row into groups without reordering it: cover as many cards as possible with valid melds,
      prefer one long run to two short ones, and (rummy) make sure a pure + a second sequence show up */
@@ -570,42 +605,47 @@
       if (i) for (let gap = rk(c) - rk(nat[i - 1]) - 1; gap > 0 && jk.length; gap--) out.push(jk.shift());
       out.push(c);
     });
+    // nothing comes after an ace: spare jokers go on the low end
+    if (jk.length && nat.length && rk(nat[nat.length - 1]) >= 14) return jk.concat(out);
     return out.concat(jk);
   }
   function setGroups(ctx, groups, o) {
     ctx.local.order = groups.filter((g) => g.length).flatMap((g) => orderGroup(g, o).map((c) => c.u));
     delete ctx.local.groups;
+    ctx.local.manual = false;
     ctx.sel.clear();
   }
-  /* Sort: by suit, with sets lifted out into their own groups and jokers slotted where they complete one */
+  /* Sort: the layout a player would make. Pure sequences first, then sequences with a joker, then sets,
+     then the loose cards by suit. Jokers go where they save the most points. */
+  const kindRank = (g, o) => { const k = M.classify(g, o); return k === 'pure' ? 0 : k === 'seq' ? 1 : k === 'set' ? 2 : 3; };
   function sortCards(hand, wr) {
     const o = opt(wr);
-    const r = M.solve(hand, opt(wr, false), 30000);
-    const sets = r.groups.filter((g) => M.classify(g, o) === 'set').map((g) => g.filter((c) => !o.isJoker(c) || c.s !== 'J'));
-    const inSet = new Set(sets.flat().map((c) => c.u));
+    const r = M.solve(hand, Object.assign({}, opt(wr, false), { display: true }), 60000);
+    let groups = r.groups.map((g) => g.slice());
+    const jk = r.rest.filter((c) => o.isJoker(c));
+    let loose = r.rest.filter((c) => !o.isJoker(c));
+    if (jk.length) {
+      const fitted = fitJokers(groups.map((g) => g.slice()), jk, o);
+      if (fitted) groups = fitted; else loose = loose.concat(jk);
+    }
+    groups.sort((a, b) => kindRank(a, o) - kindRank(b, o) || CR.sum(b, (c) => (o.isJoker(c) ? 0 : val(c))) - CR.sum(a, (c) => (o.isJoker(c) ? 0 : val(c))));
     const by = {};
-    CR.sortHand(hand.filter((c) => !inSet.has(c.u))).forEach((c) => (by[c.s] = by[c.s] || []).push(c));
-    const groups = ['S', 'H', 'C', 'D', 'J'].filter((s) => by[s]).map((s) => by[s]).concat(sets);
-    return fitWilds(groups, o);
+    CR.sortHand(loose).forEach((c) => (by[c.s] = by[c.s] || []).push(c));
+    return groups.concat(['S', 'H', 'C', 'D', 'J'].filter((s) => by[s]).map((s) => by[s]));
   }
   /* Auto: the best arrangement there is. With a complete hand that is exactly the winning layout,
      with the card to throw set aside on the right. */
   function bestCards(hand, wr) {
     const o = opt(wr);
-    if (hand.length === 13) { const g = arrange(hand, wr); if (g) return g; }
+    if (hand.length === 13) { const g = arrange(hand, wr); if (g) return g.sort((a, b) => kindRank(a, o) - kindRank(b, o)); }
     if (hand.length === 14) {
       // the likeliest card to throw is one the best layout leaves loose; try those first
       const r0 = M.solve(hand, opt(wr, false), 30000);
       const loose = new Set(r0.rest.map((c) => c.u));
       const order = hand.slice().sort((a, b) => (loose.has(b.u) - loose.has(a.u)) || (o.isJoker(a) ? -99 : val(a)) - (o.isJoker(b) ? -99 : val(b))).reverse().sort((a, b) => loose.has(b.u) - loose.has(a.u));
-      for (const c of order) { const g = arrange(hand.filter((x) => x !== c), wr); if (g) return g.concat([[c]]); }
+      for (const c of order) { const g = arrange(hand.filter((x) => x !== c), wr); if (g) return g.sort((a, b) => kindRank(a, o) - kindRank(b, o)).concat([[c]]); }
     }
-    const r = M.solve(hand, opt(wr, false), 40000);
-    const groups = r.groups.map((g) => g.slice());
-    const by = {};
-    CR.sortHand(r.rest).forEach((c) => (by[c.s] = by[c.s] || []).push(c));
-    for (const s of ['S', 'H', 'C', 'D', 'J']) if (by[s]) groups.push(by[s]);
-    return fitWilds(groups, o);
+    return sortCards(hand, wr);
   }
   function sortGroups(v, ctx) { setGroups(ctx, sortCards(v.hands[v.me], v.wildRank), opt(v.wildRank)); }
   function autoGroups(v, ctx) { setGroups(ctx, bestCards(v.hands[v.me], v.wildRank), opt(v.wildRank)); }
@@ -643,6 +683,7 @@
     if (o.length === L.order.length) return;
     o.splice(Math.max(0, Math.min(o.length, toIdx)), 0, u);
     L.order = o;
+    L.manual = true;
   }
   /* the open pile: the last few throws fanned so you can read them, older ones squared up beneath */
   function openPile(v, ctx, o) {
@@ -666,6 +707,6 @@
     CR.App.sheet(`<h2>Open pile</h2><p class="lead">Every card thrown this deal, oldest first. The card with the gold edge is on top.</p><div class="history">${rows}</div>${picks ? '<h3 class="hsub">Taken from the pile</h3><div class="history">' + picks + '</div>' : ''}`);
   }
   CR.RummyUI = { handOrder, segment, reorderIn, toggle, openPile, showHistory };
-  game._test = { handPoints, arrangeAct, arrange, sortGroups, autoGroups, fitWilds, orderGroup, segment, initOrder, handOrder, reorderIn, declareAct, opt };
+  game._test = { placeDrawn, rowScore, handPoints, arrangeAct, arrange, sortGroups, autoGroups, fitWilds, orderGroup, segment, initOrder, handOrder, reorderIn, declareAct, opt };
   CR.register(game);
 })(typeof window !== 'undefined' ? window : globalThis);

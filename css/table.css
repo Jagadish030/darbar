@@ -205,3 +205,5 @@ body.lowfx .card.glow .cf, body.lowfx .card.glow .cb, body.lowfx .slot.glow { an
 /* status tag (Dropped, Wrong show…) sits centred above the avatar, never on top of it */
 .seat .st { left: 50%; transform: translate(-50%, -4px); white-space: nowrap; z-index: 4; box-shadow: 0 2px 6px rgba(0,0,0,.4); }
 .seat.me .st { top: auto; bottom: -18px; transform: translate(-50%, 0); }
+.layer.labels { transition: opacity .35s ease; }
+.layer.labels.wait { opacity: 0; }
